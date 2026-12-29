@@ -5,6 +5,8 @@ struct ToolHostView: View {
     let controller: NetSetAppController
     let tool: any NetToolModule
     @Binding var selectedInterfaceID: String?
+    var prefillHost: String? = nil
+    var onOpenTool: (@MainActor @Sendable (String, String?) -> Void)? = nil
 
     private var interfaces: [NetworkInterface] {
         (controller.snapshot?.interfaces ?? []).sorted { $0.serviceOrder < $1.serviceOrder }
@@ -60,7 +62,11 @@ struct ToolHostView: View {
 
             Divider()
 
-            tool.makeView(context: controller.makeToolContext(selectedInterfaceID: effectiveInterfaceID))
+            tool.makeView(context: controller.makeToolContext(
+                selectedInterfaceID: effectiveInterfaceID,
+                prefillHost: prefillHost,
+                onOpenTool: onOpenTool
+            ))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
