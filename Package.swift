@@ -1,0 +1,41 @@
+// swift-tools-version: 6.0
+import PackageDescription
+
+let package = Package(
+    name: "NetSet",
+    platforms: [
+        .macOS(.v14)
+    ],
+    products: [
+        .library(name: "NetSetCore", targets: ["NetSetCore"]),
+        .library(name: "NetSetMock", targets: ["NetSetMock"]),
+        .library(name: "NetSetTools", targets: ["NetSetTools"]),
+        .library(name: "NetSetUI", targets: ["NetSetUI"]),
+        .executable(name: "NetSetApp", targets: ["NetSetApp"])
+    ],
+    targets: [
+        .target(
+            name: "NetSetCore"
+        ),
+        .target(
+            name: "NetSetMock",
+            dependencies: ["NetSetCore"]
+        ),
+        .target(
+            name: "NetSetTools",
+            dependencies: ["NetSetCore"]
+        ),
+        .target(
+            name: "NetSetUI",
+            dependencies: ["NetSetCore", "NetSetMock", "NetSetTools"]
+        ),
+        .executableTarget(
+            name: "NetSetApp",
+            dependencies: ["NetSetCore", "NetSetMock", "NetSetTools", "NetSetUI"]
+        ),
+        .testTarget(
+            name: "NetSetCoreTests",
+            dependencies: ["NetSetCore", "NetSetMock"]
+        )
+    ]
+)
