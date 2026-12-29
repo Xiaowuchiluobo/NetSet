@@ -60,6 +60,10 @@ public final class NetSetAppController {
     }
 
     public func refresh() async {
+        await refreshInternal(triggerAutoRestore: false)
+    }
+
+    private func refreshInternal(triggerAutoRestore: Bool) async {
         isLoading = true
         defer { isLoading = false }
         do {
@@ -70,7 +74,15 @@ public final class NetSetAppController {
             if !supportsModeSwitching {
                 dataSourceMode = newSnapshot.dataSourceMode
             }
-            await processPendingRestoreDetection()
+            if triggerAutoRestore {
+                await processPendingRestoreDetection()
+            } else {
+                // Record baseline without ambushing the user with a password prompt
+                // on cold launch, manual refresh, or mode switch.
+                let pending = newSnapshot.pendingRestoreInterfaceIDs
+                lastObservedPendingRestoreIDs = pending
+                attemptedAutoRestoreIDs.formIntersection(pending)
+            }
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -93,7 +105,7 @@ public final class NetSetAppController {
     }
 
     public func startObservingChanges() {
-        changeObserverTask?.cancel()
+        guard changeObserverTask == nil else { return }
         let activeService = service
         changeObserverTask = Task { [weak self] in
             for await _ in activeService.observeChanges() {
@@ -284,7 +296,7 @@ public final class NetSetAppController {
             hasDeferredChangeEvents = true
             return
         }
-        await refresh()
+        await refreshInternal(triggerAutoRestore: true)
     }
 
     /// Auto-restore guard: for every interface that *newly* appears in

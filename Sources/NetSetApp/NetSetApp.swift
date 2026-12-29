@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import NetSetCore
+import NetSetEngine
 import NetSetMock
 import NetSetTools
 import NetSetUI
@@ -16,10 +17,9 @@ struct NetSetApp: App {
     @NSApplicationDelegateAdaptor(NetSetAppDelegate.self) private var appDelegate
     @Environment(\.openWindow) private var openWindow
     @State private var controller = NetSetAppController(
-        // WAVE2_INTEGRATION: replace liveService with MacOSNetworkService() and initialMode: .live
-        liveService: MockNetworkService(),
+        liveService: MacOSNetworkService(),
         mockService: MockNetworkService(),
-        initialMode: .mock,
+        initialMode: .live,
         tools: NetSetToolRegistry.defaultModules
     )
 
