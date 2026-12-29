@@ -73,6 +73,10 @@ public struct NetSetMenuBarRootView: View {
         VStack(alignment: .leading, spacing: 12) {
             headerBar
 
+            if snapshot?.dataSourceMode == .live, snapshot?.helperStatus.isReady != true {
+                helperSetupStrip
+            }
+
             if let errorMessage = controller.errorMessage {
                 ErrorBannerView(message: errorMessage) {
                     controller.clearError()
@@ -132,7 +136,12 @@ public struct NetSetMenuBarRootView: View {
                         }
                     }
                     if controller.supportsModeSwitching {
-                        modeSwitcherMenu
+                        HStack(spacing: 6) {
+                            modeSwitcherMenu
+                            if snapshot?.dataSourceMode == .live, snapshot?.helperStatus.isReady == true {
+                                helperReadyPill
+                            }
+                        }
                     } else if let mode = snapshot?.dataSourceMode {
                         Text(mode == .mock ? "Mock 演示模式" : "实时系统模式")
                             .font(.caption2)
@@ -219,6 +228,59 @@ public struct NetSetMenuBarRootView: View {
         .menuStyle(.borderlessButton)
         .fixedSize()
         .help("切换数据源模式（真实网卡 / 模拟演示）")
+    }
+
+    // MARK: - 免密后台服务（Helper Daemon）
+
+    private var helperReadyPill: some View {
+        HStack(spacing: 3) {
+            Image(systemName: "checkmark.shield.fill")
+                .font(.system(size: 9, weight: .semibold))
+            Text("免密")
+                .font(.system(size: 10, weight: .semibold))
+        }
+        .foregroundStyle(.green)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background(Color.green.opacity(0.12), in: Capsule())
+        .help("免密后台服务运行中：增删静态 IP、切换方案与修改路由无需再输密码")
+    }
+
+    private var helperSetupStripText: String {
+        switch snapshot?.helperStatus {
+        case .needsUpdate: return "免密服务待升级"
+        case .unavailable: return "免密服务异常，点击重装"
+        default: return "每次改 IP 需密码"
+        }
+    }
+
+    private var helperSetupStrip: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "lock.shield")
+                .font(.callout)
+                .foregroundStyle(.orange)
+            Text(helperSetupStripText)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            Button {
+                Task { await controller.installPrivilegedHelper() }
+            } label: {
+                Label("启用免密", systemImage: "checkmark.shield.fill")
+                    .font(.caption2.weight(.bold))
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.orange.opacity(0.4), lineWidth: 1)
+        )
+        .help("授权一次管理员密码即可启用免密后台服务")
     }
 
     private var dualStatusStrip: some View {

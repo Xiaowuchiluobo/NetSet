@@ -595,16 +595,10 @@ struct InterfacesWorkspaceView: View {
             }
 
             HStack(spacing: 10) {
-                CIDRMaskPresetRow(currentMask: newIPMask) { mask in
-                    newIPMask = mask
-                }
+                subnetPrefixBadge
 
-                if newIPInputHasInlineMask, case .success(let parsed) = parsedNewIP {
-                    StatusPill(
-                        text: "已识别掩码 \(parsed.subnetMask)",
-                        color: .blue,
-                        systemImage: "sparkles"
-                    )
+                CIDRMaskPresetRow(currentMask: effectiveNewIPMask ?? "") { mask in
+                    newIPMask = mask
                 }
 
                 Spacer()
@@ -629,6 +623,61 @@ struct InterfacesWorkspaceView: View {
                     lineWidth: 1.5
                 )
         )
+    }
+
+    /// The subnet mask that will actually be applied: an inline `/xx` (or space-separated mask)
+    /// in the IP input wins over the mask field.
+    private var effectiveNewIPMask: String? {
+        if newIPInputHasInlineMask, case .success(let parsed) = parsedNewIP {
+            return parsed.subnetMask
+        }
+        return newIPMask
+    }
+
+    /// Crisp badge telling the user exactly which mask prefix will be applied when submitting
+    /// the IP field: `将应用掩码 /xx` for a plain IP, `已识别掩码 /xx (mask)` when inline `/xx` is typed.
+    @ViewBuilder
+    private var subnetPrefixBadge: some View {
+        if newIPInputHasInlineMask, case .success(let parsed) = parsedNewIP {
+            let prefix = IPv4Validation.prefixLength(fromMask: parsed.subnetMask) ?? 0
+            HStack(spacing: 5) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 10, weight: .semibold))
+                Text("已识别掩码 /\(prefix) (\(parsed.subnetMask))")
+                    .font(.system(.caption2, design: .monospaced).weight(.bold))
+            }
+            .foregroundStyle(.blue)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(Color.blue.opacity(0.14), in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.blue.opacity(0.45), lineWidth: 1))
+            .help("输入中已包含 /xx，将忽略掩码输入框并直接应用该掩码")
+        } else if let prefix = IPv4Validation.prefixLength(fromMask: newIPMask) {
+            HStack(spacing: 5) {
+                Image(systemName: "shield.lefthalf.filled")
+                    .font(.system(size: 10, weight: .semibold))
+                Text("将应用掩码 /\(prefix)")
+                    .font(.system(.caption2, design: .monospaced).weight(.bold))
+            }
+            .foregroundStyle(Color.accentColor)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(Color.accentColor.opacity(0.14), in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.accentColor.opacity(0.45), lineWidth: 1))
+            .help("输入纯 IP（不含 /xx）时将套用该掩码；点击右侧 /xx 快捷片可切换")
+        } else {
+            HStack(spacing: 5) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 10, weight: .semibold))
+                Text("掩码无效")
+                    .font(.system(.caption2, design: .monospaced).weight(.bold))
+            }
+            .foregroundStyle(.red)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(Color.red.opacity(0.14), in: Capsule())
+            .help("子网掩码无效（需为连续掩码），请修正掩码输入框")
+        }
     }
 
     private func submitNewIP(for nic: NetworkInterface) {
