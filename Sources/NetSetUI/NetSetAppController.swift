@@ -6,29 +6,112 @@ import NetSetCore
 @MainActor
 @Observable
 public final class NetSetAppController {
-    public let service: any NetworkServiceProtocol
     public let tools: [any NetToolModule]
+
+    private let liveService: any NetworkServiceProtocol
+    private let mockService: any NetworkServiceProtocol
 
     public var snapshot: NetworkSnapshot?
     public var isLoading: Bool = false
     public var errorMessage: String?
     public var toastMessage: String?
 
-    private var toastClearTask: Task<Void, Never>?
+    /// The service backing the currently selected data source mode.
+    public var service: any NetworkServiceProtocol {
+        switch dataSourceMode {
+        case .live: return liveService
+        case .mock: return mockService
+        }
+    }
 
+    public private(set) var dataSourceMode: DataSourceMode
+    public let supportsModeSwitching: Bool
+
+    /// True while any write mutation is in flight, so the UI can show a subtle loading spinner.
+    public private(set) var isExecutingPrivilegedAction: Bool = false
+
+    private var toastClearTask: Task<Void, Never>?
+    private var changeObserverTask: Task<Void, Never>?
+    private var lastObservedPendingRestoreIDs: Set<String> = []
+    private var attemptedAutoRestoreIDs: Set<String> = []
+    private var hasDeferredChangeEvents = false
+
+    /// Legacy single-service initializer: mode switching is disabled and the controller stays on
+    /// `.mock` until the first snapshot reports the service's actual data source mode.
     public init(service: any NetworkServiceProtocol, tools: [any NetToolModule]) {
-        self.service = service
+        self.liveService = service
+        self.mockService = service
         self.tools = tools
+        self.dataSourceMode = .mock
+        self.supportsModeSwitching = false
+    }
+
+    public init(
+        liveService: any NetworkServiceProtocol,
+        mockService: any NetworkServiceProtocol,
+        initialMode: DataSourceMode = .live,
+        tools: [any NetToolModule]
+    ) {
+        self.liveService = liveService
+        self.mockService = mockService
+        self.tools = tools
+        self.dataSourceMode = initialMode
+        self.supportsModeSwitching = true
     }
 
     public func refresh() async {
         isLoading = true
         defer { isLoading = false }
         do {
-            snapshot = try await service.fetchSnapshot()
+            let newSnapshot = try await service.fetchSnapshot()
+            snapshot = newSnapshot
             errorMessage = nil
+            // Legacy single-service mode follows whatever the service reports.
+            if !supportsModeSwitching {
+                dataSourceMode = newSnapshot.dataSourceMode
+            }
+            await processPendingRestoreDetection()
         } catch {
             errorMessage = error.localizedDescription
+        }
+    }
+
+    public func switchDataSourceMode(to mode: DataSourceMode) async {
+        guard supportsModeSwitching, mode != dataSourceMode else { return }
+        changeObserverTask?.cancel()
+        changeObserverTask = nil
+        dataSourceMode = mode
+        errorMessage = nil
+        // A mode switch breaks the "continuously pending" continuity, so both guard
+        // bookkeeping sets start fresh for the new data source.
+        lastObservedPendingRestoreIDs = []
+        attemptedAutoRestoreIDs = []
+        hasDeferredChangeEvents = false
+        startObservingChanges()
+        await refresh()
+        showToast(mode == .live ? "已切换至真实网卡模式" : "已切换至模拟演示模式")
+    }
+
+    public func startObservingChanges() {
+        changeObserverTask?.cancel()
+        let activeService = service
+        changeObserverTask = Task { [weak self] in
+            for await _ in activeService.observeChanges() {
+                guard !Task.isCancelled else { break }
+                await self?.handleChangeEvent()
+            }
+        }
+    }
+
+    public func restoreActiveProfile(onInterfaceID: String) async {
+        await perform("已恢复方案多 IP 与关联路由") {
+            try await service.restoreActiveProfile(onInterfaceID: onInterfaceID)
+        }
+    }
+
+    public func setAutoRestoreOnReplug(_ enabled: Bool) async {
+        await perform(enabled ? "已开启重插自动恢复" : "已关闭重插自动恢复") {
+            try await service.setAutoRestoreOnReplug(enabled)
         }
     }
 
@@ -174,12 +257,51 @@ public final class NetSetAppController {
     }
 
     private func perform(_ successMessage: String, action: () async throws -> NetworkSnapshot) async {
+        isExecutingPrivilegedAction = true
+        defer { isExecutingPrivilegedAction = false }
         do {
             snapshot = try await action()
             errorMessage = nil
             showToast(successMessage)
+            // Change events observed mid-flight were skipped to avoid clobbering this
+            // write's snapshot; replay one refresh now that the action has settled.
+            if hasDeferredChangeEvents {
+                hasDeferredChangeEvents = false
+                await refresh()
+            }
         } catch {
             errorMessage = error.localizedDescription
+        }
+        // Detect newly pending restore targets right after any mutation, including ones
+        // caused by unplug/replug state transitions.
+        await processPendingRestoreDetection()
+    }
+
+    private func handleChangeEvent() async {
+        if isExecutingPrivilegedAction {
+            // Don't refresh or trigger restore guards while a privileged write is in flight;
+            // the completion path replays this event instead.
+            hasDeferredChangeEvents = true
+            return
+        }
+        await refresh()
+    }
+
+    /// Auto-restore guard: for every interface that *newly* appears in
+    /// `pendingRestoreInterfaceIDs` while `autoRestoreOnReplug` is enabled, attempt a restore
+    /// exactly once. An ID stays blocked in `attemptedAutoRestoreIDs` while it remains pending
+    /// (so a cancelled Touch ID prompt can't loop), and is unblocked once it leaves the set.
+    private func processPendingRestoreDetection() async {
+        guard let snapshot else { return }
+        let pending = snapshot.pendingRestoreInterfaceIDs
+        let newlyPending = pending.subtracting(lastObservedPendingRestoreIDs)
+        lastObservedPendingRestoreIDs = pending
+        attemptedAutoRestoreIDs.formIntersection(pending)
+
+        guard snapshot.autoRestoreOnReplug else { return }
+        for interfaceID in newlyPending.sorted() where !attemptedAutoRestoreIDs.contains(interfaceID) {
+            attemptedAutoRestoreIDs.insert(interfaceID)
+            await restoreActiveProfile(onInterfaceID: interfaceID)
         }
     }
 }
