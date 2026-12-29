@@ -30,6 +30,23 @@ public final class NetSetAppController {
     /// True while any write mutation is in flight, so the UI can show a subtle loading spinner.
     public private(set) var isExecutingPrivilegedAction: Bool = false
 
+    /// Latest live upload/download rates; fed by `trafficStreamProvider` at ~1 Hz.
+    public private(set) var trafficSnapshot: TrafficSnapshot = .zero
+    /// What the menu bar item shows: glyph only, or glyph plus live speed digits.
+    public var menuBarDisplayStyle: MenuBarDisplayStyle = .iconAndSpeed {
+        didSet { UserDefaults.standard.set(menuBarDisplayStyle.rawValue, forKey: Self.menuBarDisplayStyleKey) }
+    }
+    /// Which interfaces' traffic the menu bar rate reflects.
+    public var trafficMonitorScope: TrafficMonitorScope = .allPhysical {
+        didSet { UserDefaults.standard.set(trafficMonitorScope.rawValue, forKey: Self.trafficMonitorScopeKey) }
+    }
+
+    private let trafficStreamProvider: (@Sendable () -> AsyncStream<TrafficSnapshot>)?
+    private var trafficTask: Task<Void, Never>?
+
+    private static let menuBarDisplayStyleKey = "netset.menuBarDisplayStyle"
+    private static let trafficMonitorScopeKey = "netset.trafficMonitorScope"
+
     private var toastClearTask: Task<Void, Never>?
     private var changeObserverTask: Task<Void, Never>?
     private var lastObservedPendingRestoreIDs: Set<String> = []
@@ -38,25 +55,78 @@ public final class NetSetAppController {
 
     /// Legacy single-service initializer: mode switching is disabled and the controller stays on
     /// `.mock` until the first snapshot reports the service's actual data source mode.
-    public init(service: any NetworkServiceProtocol, tools: [any NetToolModule]) {
+    public init(
+        service: any NetworkServiceProtocol,
+        tools: [any NetToolModule],
+        trafficStreamProvider: (@Sendable () -> AsyncStream<TrafficSnapshot>)? = nil
+    ) {
         self.liveService = service
         self.mockService = service
         self.tools = tools
         self.dataSourceMode = .mock
         self.supportsModeSwitching = false
+        self.trafficStreamProvider = trafficStreamProvider
+        configureTrafficMonitoring()
     }
 
     public init(
         liveService: any NetworkServiceProtocol,
         mockService: any NetworkServiceProtocol,
         initialMode: DataSourceMode = .live,
-        tools: [any NetToolModule]
+        tools: [any NetToolModule],
+        trafficStreamProvider: (@Sendable () -> AsyncStream<TrafficSnapshot>)? = nil
     ) {
         self.liveService = liveService
         self.mockService = mockService
         self.tools = tools
         self.dataSourceMode = initialMode
         self.supportsModeSwitching = true
+        self.trafficStreamProvider = trafficStreamProvider
+        configureTrafficMonitoring()
+    }
+
+    /// Loads persisted menu-bar preferences and, when a traffic stream provider is supplied,
+    /// starts live monitoring immediately so menu bar speeds are live from launch.
+    private func configureTrafficMonitoring() {
+        self.menuBarDisplayStyle = Self.loadStoredDisplayStyle()
+        self.trafficMonitorScope = Self.loadStoredTrafficMonitorScope()
+        startTrafficMonitoring()
+    }
+
+    private static func loadStoredDisplayStyle() -> MenuBarDisplayStyle {
+        guard let raw = UserDefaults.standard.string(forKey: menuBarDisplayStyleKey) else { return .iconAndSpeed }
+        return MenuBarDisplayStyle(rawValue: raw) ?? .iconAndSpeed
+    }
+
+    private static func loadStoredTrafficMonitorScope() -> TrafficMonitorScope {
+        guard let raw = UserDefaults.standard.string(forKey: trafficMonitorScopeKey) else { return .allPhysical }
+        return TrafficMonitorScope(rawValue: raw) ?? .allPhysical
+    }
+
+    /// Starts consuming the traffic stream on a cancellable task (idempotent); each snapshot
+    /// lands on the main actor so SwiftUI observation picks it up.
+    public func startTrafficMonitoring() {
+        guard trafficTask == nil, let provider = trafficStreamProvider else { return }
+        trafficTask = Task { [weak self] in
+            for await snapshot in provider() {
+                self?.trafficSnapshot = snapshot
+            }
+        }
+    }
+
+    /// The upload/download rate the menu bar should display under the current scope.
+    public var displayedMenuBarRate: InterfaceTrafficRate {
+        MenuBarStatusRenderer.resolvedRate(
+            from: snapshot?.interfaces ?? [],
+            scope: trafficMonitorScope,
+            snapshot: trafficSnapshot
+        )
+    }
+
+    /// True when an external debug NIC is currently plugged in and connected (drives the
+    /// accent badge dot on the menu bar glyph).
+    public var hasConnectedExternalDebugNIC: Bool {
+        snapshot?.interfaces.contains { $0.isExternalDebugCandidate && $0.linkStatus == .connected } ?? false
     }
 
     public func refresh() async {
