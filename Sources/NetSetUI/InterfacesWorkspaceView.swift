@@ -1,0 +1,623 @@
+import SwiftUI
+import NetSetCore
+
+struct InterfacesWorkspaceView: View {
+    let controller: NetSetAppController
+    @Binding var selectedInterfaceID: String?
+
+    @State private var showVirtualInterfaces = false
+    @State private var aliasDraft = ""
+    @State private var gatewayDraft = ""
+    @State private var dnsDraft = ""
+    @State private var selectedMode: IPv4Mode = .staticManual
+
+    @State private var newIPAddress = ""
+    @State private var newIPMask = "255.255.255.0"
+    @State private var newIPLabel = ""
+
+    private var allInterfaces: [NetworkInterface] {
+        (controller.snapshot?.interfaces ?? []).sorted { $0.serviceOrder < $1.serviceOrder }
+    }
+
+    private var visibleInterfaces: [NetworkInterface] {
+        allInterfaces.filter { showVirtualInterfaces || !$0.isVirtual }
+    }
+
+    private var selectedInterface: NetworkInterface? {
+        if let id = selectedInterfaceID,
+           let match = allInterfaces.first(where: { $0.id == id }) {
+            return match
+        }
+        return visibleInterfaces.first(where: { $0.isExternalDebugCandidate && $0.linkStatus == .connected })
+            ?? visibleInterfaces.first
+    }
+
+    private var newIPValidationError: String? {
+        let ip = newIPAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        let mask = newIPMask.trimmingCharacters(in: .whitespacesAndNewlines)
+        if ip.isEmpty { return nil }
+        if !IPv4Validation.isValidIPv4(ip) { return "IPv4 地址格式无效" }
+        if !IPv4Validation.isValidSubnetMask(mask) { return "子网掩码必须为连续掩码" }
+        if let nic = selectedInterface, nic.ipv4.addresses.contains(where: { $0.address == ip }) {
+            return "该网卡已存在相同的 IP"
+        }
+        return nil
+    }
+
+    private var canAddNewIP: Bool {
+        let ip = newIPAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        let mask = newIPMask.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard IPv4Validation.isValidIPv4(ip), IPv4Validation.isValidSubnetMask(mask) else { return false }
+        if let nic = selectedInterface, nic.ipv4.addresses.contains(where: { $0.address == ip }) {
+            return false
+        }
+        return true
+    }
+
+    private var gatewayValidationError: String? {
+        let gw = gatewayDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if gw.isEmpty { return nil }
+        return IPv4Validation.isValidIPv4(gw) ? nil : "网关 IPv4 格式无效"
+    }
+
+    private var dnsValidationError: String? {
+        let tokens = parseDNSInput(dnsDraft)
+        for token in tokens where !IPv4Validation.isValidIPv4(token) {
+            return "DNS 地址无效：\(token)"
+        }
+        return nil
+    }
+
+    var body: some View {
+        HSplitView {
+            interfaceListPane
+                .frame(minWidth: 270, idealWidth: 300, maxWidth: 350)
+
+            Group {
+                if let nic = selectedInterface {
+                    interfaceInspectorPane(nic)
+                } else {
+                    ContentUnavailableView("请选择一张网卡", systemImage: "network", description: Text("在左侧卡片列表中选择需要调试或配置的网卡"))
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .onAppear {
+            if selectedInterfaceID == nil {
+                selectedInterfaceID = selectedInterface?.id
+            }
+            syncDrafts(with: selectedInterface)
+        }
+        .onChange(of: selectedInterface?.id) { _, _ in
+            syncDrafts(with: selectedInterface)
+        }
+        .onChange(of: selectedInterface?.ipv4.mode) { _, newValue in
+            if let newValue { selectedMode = newValue }
+        }
+    }
+
+    private var interfaceListPane: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("网络接口")
+                    .font(.headline)
+                Spacer()
+                Toggle("显示虚拟口", isOn: $showVirtualInterfaces)
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                    .font(.caption)
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 14)
+
+            ScrollView {
+                VStack(spacing: 10) {
+                    ForEach(Array(visibleInterfaces.enumerated()), id: \.element.id) { index, nic in
+                        interfaceCard(nic: nic, index: index)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.bottom, 16)
+            }
+        }
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    private func interfaceCard(nic: NetworkInterface, index: Int) -> some View {
+        let isSelected = selectedInterface?.id == nic.id
+        let isExternalActive = nic.isExternalDebugCandidate && nic.linkStatus == .connected
+        let activeProfileName = controller.snapshot?.profiles.first(where: { $0.id == nic.activeProfileID })?.name
+        let accent: Color = nic.kind == .wifi ? .green : (isExternalActive ? .blue : .secondary)
+
+        return Button {
+            selectedInterfaceID = nic.id
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Image(systemName: nic.kind.symbolName)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(accent)
+                        .frame(width: 30, height: 30)
+                        .background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 5) {
+                            Text(nic.displayName)
+                                .font(.callout.weight(.semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            if nic.kind == .wifi {
+                                Text("外网")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(.green)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(Color.green.opacity(0.14), in: Capsule())
+                            }
+                        }
+                        HStack(spacing: 6) {
+                            Text(nic.bsdName)
+                                .font(.system(.caption2, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                            Text("·")
+                                .foregroundStyle(.secondary)
+                            Text("优先级 #\(nic.serviceOrder)")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    Spacer()
+
+                    VStack(spacing: 2) {
+                        Button {
+                            moveInterface(at: index, offset: -1)
+                        } label: {
+                            Image(systemName: "chevron.up")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(index > 0 ? .secondary : .quaternary)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(index == 0)
+                        .help("提升优先级")
+
+                        Button {
+                            moveInterface(at: index, offset: 1)
+                        } label: {
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(index < visibleInterfaces.count - 1 ? .secondary : .quaternary)
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(index >= visibleInterfaces.count - 1)
+                        .help("降低优先级")
+                    }
+                }
+
+                HStack(spacing: 6) {
+                    StatusPill(
+                        text: nic.linkStatus.displayTitle,
+                        color: NetSetPalette.linkColor(for: nic.linkStatus),
+                        showDot: true
+                    )
+                    if let speed = nic.linkSpeed {
+                        Text(speed)
+                            .font(.system(.caption2, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if !nic.ipv4.addresses.isEmpty {
+                        Text("\(nic.ipv4.addresses.count) IP")
+                            .font(.system(.caption2, design: .monospaced).weight(.semibold))
+                            .foregroundStyle(accent)
+                    }
+                }
+
+                if let activeProfileName {
+                    HStack(spacing: 5) {
+                        Image(systemName: "square.stack.3d.up.fill")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.blue)
+                        Text("方案：\(activeProfileName)")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.blue)
+                            .lineLimit(1)
+                    }
+                } else if let primary = nic.ipv4.primaryAddress {
+                    Text(primary.cidrNotation)
+                        .font(.system(.caption2, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }
+
+                if nic.isExternalDebugCandidate {
+                    HStack {
+                        Spacer()
+                        Button {
+                            Task { await controller.simulateExternalNICPlugToggle(interfaceID: nic.id) }
+                        } label: {
+                            Label(nic.linkStatus == .connected ? "模拟拔出" : "模拟重插", systemImage: nic.linkStatus == .connected ? "eject" : "cable.connector")
+                                .font(.caption2.weight(.medium))
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                    }
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(isSelected ? accent.opacity(0.10) : Color(nsColor: .controlBackgroundColor))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(isSelected ? accent.opacity(0.75) : Color.primary.opacity(0.08), lineWidth: isSelected ? 1.6 : 1)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func interfaceInspectorPane(_ nic: NetworkInterface) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                basicInfoCard(nic)
+                ipv4MultiAddressCard(nic)
+                gatewayAndDNSCard(nic)
+            }
+            .padding(20)
+        }
+    }
+
+    private func basicInfoCard(_ nic: NetworkInterface) -> some View {
+        CardSurface(highlightColor: nic.isExternalDebugCandidate && nic.linkStatus == .connected ? .blue : nil) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .top) {
+                    HStack(spacing: 12) {
+                        Image(systemName: nic.kind.symbolName)
+                            .font(.system(size: 24, weight: .semibold))
+                            .foregroundStyle(nic.kind == .wifi ? .green : .blue)
+                            .frame(width: 48, height: 48)
+                            .background((nic.kind == .wifi ? Color.green : Color.blue).opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 8) {
+                                Text(nic.displayName)
+                                    .font(.title3.weight(.semibold))
+                                StatusPill(
+                                    text: nic.linkStatus.displayTitle,
+                                    color: NetSetPalette.linkColor(for: nic.linkStatus),
+                                    showDot: true
+                                )
+                            }
+                            Text("\(nic.hardwarePortName) · \(nic.kind.displayTitle)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    Spacer()
+
+                    Toggle(isOn: Binding(
+                        get: { nic.isEnabled },
+                        set: { newValue in
+                            Task { await controller.setInterfaceEnabled(newValue, interfaceID: nic.id) }
+                        }
+                    )) {
+                        Text(nic.isEnabled ? "已启用" : "已停用")
+                            .font(.caption.weight(.medium))
+                    }
+                    .toggleStyle(.switch)
+                }
+
+                HStack(spacing: 8) {
+                    Text("备注名")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    TextField("如：绿联 USB-C 千兆口", text: $aliasDraft)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(maxWidth: 260)
+                    Button("保存备注") {
+                        Task { await controller.setInterfaceAlias(aliasDraft, interfaceID: nic.id) }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    Spacer()
+
+                    if nic.isExternalDebugCandidate {
+                        Button {
+                            Task { await controller.resetInterfaceToDHCP(interfaceID: nic.id) }
+                        } label: {
+                            Label("恢复 DHCP", systemImage: "arrow.counterclockwise")
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                }
+
+                HStack(spacing: 10) {
+                    infoChip(title: "BSD 名", value: nic.bsdName)
+                    infoChip(title: "MAC 地址", value: nic.macAddress)
+                    infoChip(title: "速率", value: nic.linkSpeed ?? "—")
+                    infoChip(title: "MTU", value: "\(nic.mtu)")
+                    infoChip(title: "服务顺序", value: "#\(nic.serviceOrder)")
+                }
+            }
+        }
+    }
+
+    private func infoChip(title: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.system(.caption, design: .monospaced).weight(.medium))
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+
+    private func ipv4MultiAddressCard(_ nic: NetworkInterface) -> some View {
+        CardSurface {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    SectionHeaderLabel(
+                        title: "IPv4 地址配置",
+                        subtitle: "支持单网卡绑定多个纯静态调试 IP",
+                        systemImage: "number.square"
+                    )
+                    Spacer()
+                    Picker("模式", selection: $selectedMode) {
+                        ForEach(IPv4Mode.allCases) { mode in
+                            Text(mode.displayTitle).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(maxWidth: 320)
+                    .onChange(of: selectedMode) { _, newMode in
+                        guard newMode != nic.ipv4.mode else { return }
+                        var updated = nic.ipv4
+                        updated.mode = newMode
+                        Task { await controller.applyIPv4Configuration(updated, toInterfaceID: nic.id) }
+                    }
+                }
+
+                if nic.ipv4.addresses.isEmpty {
+                    HStack(spacing: 8) {
+                        Image(systemName: "tray")
+                            .foregroundStyle(.secondary)
+                        Text(nic.ipv4.mode == .disabled ? "当前接口 IPv4 已停用" : "暂无 IPv4 地址，可在下方添加静态地址")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 10))
+                } else {
+                    VStack(spacing: 8) {
+                        ForEach(nic.ipv4.addresses) { entry in
+                            HStack(spacing: 12) {
+                                Text(entry.isPrimary ? "主 IP" : "别名")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(entry.isPrimary ? .white : .blue)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(entry.isPrimary ? Color.blue : Color.blue.opacity(0.14), in: Capsule())
+
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 8) {
+                                        Text(entry.cidrNotation)
+                                            .font(.system(.body, design: .monospaced).weight(.semibold))
+                                        if !entry.label.isEmpty {
+                                            Text(entry.label)
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                                .padding(.horizontal, 6)
+                                                .padding(.vertical, 1)
+                                                .background(Color.primary.opacity(0.05), in: Capsule())
+                                        }
+                                    }
+                                    Text("子网掩码：\(entry.subnetMask)")
+                                        .font(.system(.caption2, design: .monospaced))
+                                        .foregroundStyle(.secondary)
+                                }
+
+                                Spacer()
+
+                                Button {
+                                    controller.copyToClipboard(entry.address, label: entry.address)
+                                } label: {
+                                    Image(systemName: "doc.on.doc")
+                                }
+                                .buttonStyle(.borderless)
+                                .help("复制 IP")
+
+                                if !entry.isPrimary {
+                                    Button("设为主 IP") {
+                                        Task { await controller.setPrimaryIP(entryID: entry.id, onInterfaceID: nic.id) }
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.mini)
+                                }
+
+                                Button(role: .destructive) {
+                                    Task { await controller.removeIP(entryID: entry.id, fromInterfaceID: nic.id) }
+                                } label: {
+                                    Image(systemName: "trash")
+                                }
+                                .buttonStyle(.borderless)
+                                .foregroundStyle(.red.opacity(0.85))
+                                .help("删除此 IP")
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        }
+                    }
+                }
+
+                Divider()
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("新增静态 IP")
+                        .font(.subheadline.weight(.medium))
+
+                    HStack(spacing: 8) {
+                        TextField("IP 地址，如 192.168.50.10", text: $newIPAddress)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(.callout, design: .monospaced))
+                        TextField("子网掩码", text: $newIPMask)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(.callout, design: .monospaced))
+                            .frame(width: 155)
+                        TextField("标签（如 管理口）", text: $newIPLabel)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 150)
+                        Button {
+                            let entry = IPv4AddressEntry(
+                                address: newIPAddress.trimmingCharacters(in: .whitespacesAndNewlines),
+                                subnetMask: newIPMask.trimmingCharacters(in: .whitespacesAndNewlines),
+                                label: newIPLabel.trimmingCharacters(in: .whitespacesAndNewlines),
+                                isPrimary: nic.ipv4.addresses.isEmpty
+                            )
+                            Task {
+                                await controller.addAliasIP(entry, toInterfaceID: nic.id)
+                                if controller.errorMessage == nil {
+                                    newIPAddress = ""
+                                    newIPLabel = ""
+                                }
+                            }
+                        } label: {
+                            Label("追加", systemImage: "plus")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!canAddNewIP)
+                    }
+
+                    HStack {
+                        CIDRMaskPresetRow(currentMask: newIPMask) { mask in
+                            newIPMask = mask
+                        }
+                        Spacer()
+                        if let err = newIPValidationError {
+                            Text(err)
+                                .font(.caption)
+                                .foregroundStyle(.red)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func gatewayAndDNSCard(_ nic: NetworkInterface) -> some View {
+        CardSurface {
+            VStack(alignment: .leading, spacing: 12) {
+                SectionHeaderLabel(
+                    title: "网关与 DNS",
+                    subtitle: "按需配置，直连调试默认留空",
+                    systemImage: "arrow.triangle.branch"
+                )
+
+                HStack(spacing: 8) {
+                    Image(systemName: "shield.checkmark")
+                        .foregroundStyle(.teal)
+                    Text("留空防断网：直连调试不设默认网关，可避免劫持 Wi-Fi 默认路由导致无法访问外网。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.teal.opacity(0.09), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
+                    GridRow {
+                        Text("默认网关")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 72, alignment: .trailing)
+                        HStack(spacing: 8) {
+                            TextField("留空（推荐）", text: $gatewayDraft)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(.callout, design: .monospaced))
+                                .frame(maxWidth: 240)
+                            if !gatewayDraft.isEmpty {
+                                Button("清空") {
+                                    gatewayDraft = ""
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                            if let err = gatewayValidationError {
+                                Text(err)
+                                    .font(.caption)
+                                    .foregroundStyle(.red)
+                            }
+                        }
+                    }
+                    GridRow {
+                        Text("DNS 服务器")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 72, alignment: .trailing)
+                        HStack(spacing: 8) {
+                            TextField("多个以逗号分隔，如 223.5.5.5, 114.114.114.114", text: $dnsDraft)
+                                .textFieldStyle(.roundedBorder)
+                                .font(.system(.callout, design: .monospaced))
+                            if let err = dnsValidationError {
+                                Text(err)
+                                    .font(.caption)
+                                    .foregroundStyle(.red)
+                            }
+                        }
+                    }
+                }
+
+                HStack {
+                    Spacer()
+                    Button {
+                        let gw = gatewayDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let updated = IPv4Configuration(
+                            mode: selectedMode,
+                            addresses: nic.ipv4.addresses,
+                            router: gw.isEmpty ? nil : gw,
+                            dnsServers: parseDNSInput(dnsDraft)
+                        )
+                        Task { await controller.applyIPv4Configuration(updated, toInterfaceID: nic.id) }
+                    } label: {
+                        Label("应用配置", systemImage: "checkmark.circle.fill")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(gatewayValidationError != nil || dnsValidationError != nil)
+                }
+            }
+        }
+    }
+
+    private func syncDrafts(with nic: NetworkInterface?) {
+        guard let nic else { return }
+        aliasDraft = nic.customAlias ?? ""
+        selectedMode = nic.ipv4.mode
+        gatewayDraft = nic.ipv4.router ?? ""
+        dnsDraft = nic.ipv4.dnsServers.joined(separator: ", ")
+    }
+
+    private func moveInterface(at index: Int, offset: Int) {
+        var ids = allInterfaces.map(\.id)
+        let currentNIC = visibleInterfaces[index]
+        let targetNIC = visibleInterfaces[index + offset]
+        guard let fromIdx = ids.firstIndex(of: currentNIC.id),
+              let toIdx = ids.firstIndex(of: targetNIC.id) else { return }
+        ids.swapAt(fromIdx, toIdx)
+        Task { await controller.reorderInterfaces(orderedIDs: ids) }
+    }
+
+    private func parseDNSInput(_ raw: String) -> [String] {
+        raw.split(whereSeparator: { $0 == "," || $0 == "，" || $0 == " " || $0 == ";" })
+            .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+}

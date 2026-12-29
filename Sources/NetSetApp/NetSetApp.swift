@@ -21,13 +21,13 @@ struct NetSetApp: App {
     )
 
     var body: some Scene {
-        Window("NetSet", id: "main") {
+        Window("NetSet · 原型 A（原生卡片工作台）", id: "main") {
             NetSetMainWindowRootView(controller: controller)
-                .frame(minWidth: 960, minHeight: 620)
+                .frame(minWidth: 1020, minHeight: 650)
         }
-        .defaultSize(width: 1080, height: 700)
+        .defaultSize(width: 1140, height: 740)
 
-        MenuBarExtra("NetSet", systemImage: "network") {
+        MenuBarExtra {
             NetSetMenuBarRootView(
                 controller: controller,
                 openMainWindow: {
@@ -35,6 +35,8 @@ struct NetSetApp: App {
                     openWindow(id: "main")
                 }
             )
+        } label: {
+            Label("NetSet A", systemImage: "network")
         }
         .menuBarExtraStyle(.window)
     }
