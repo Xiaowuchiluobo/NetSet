@@ -3,6 +3,9 @@ set -euo pipefail
 
 APP_NAME="${1:-NetSet}"
 BUNDLE_ID="${2:-com.netset.app}"
+BUILD_CONFIG="${3:-debug}"
+BUILD_ARCH="${4:-native}"
+APP_VERSION="${APP_VERSION:-0.1.0}"
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_BUNDLE="${ROOT_DIR}/build/${APP_NAME}.app"
 MACOS_DIR="${APP_BUNDLE}/Contents/MacOS"
@@ -11,15 +14,32 @@ HELPER_DIR="${APP_BUNDLE}/Contents/Library/HelperTools"
 HELPER_DEST="${HELPER_DIR}/com.netset.helper"
 
 cd "${ROOT_DIR}"
-swift build -c debug
+case "${BUILD_ARCH}" in
+    universal)
+        swift build -c "${BUILD_CONFIG}" --arch arm64 --arch x86_64
+        BIN_DIR="$(swift build -c "${BUILD_CONFIG}" --arch arm64 --arch x86_64 --show-bin-path)"
+        ;;
+    arm64|x86_64)
+        swift build -c "${BUILD_CONFIG}" --arch "${BUILD_ARCH}"
+        BIN_DIR="$(swift build -c "${BUILD_CONFIG}" --arch "${BUILD_ARCH}" --show-bin-path)"
+        ;;
+    native)
+        swift build -c "${BUILD_CONFIG}"
+        BIN_DIR="$(swift build -c "${BUILD_CONFIG}" --show-bin-path)"
+        ;;
+    *)
+        echo "Unsupported BUILD_ARCH: ${BUILD_ARCH} (use native, universal, arm64, or x86_64)" >&2
+        exit 1
+        ;;
+esac
 
 rm -rf "${APP_BUNDLE}"
 mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}" "${HELPER_DIR}"
 
-cp "${ROOT_DIR}/.build/debug/NetSetApp" "${MACOS_DIR}/${APP_NAME}"
+cp "${BIN_DIR}/NetSetApp" "${MACOS_DIR}/${APP_NAME}"
 chmod +x "${MACOS_DIR}/${APP_NAME}"
 
-cp "${ROOT_DIR}/.build/debug/NetSetHelper" "${HELPER_DEST}"
+cp "${BIN_DIR}/NetSetHelper" "${HELPER_DEST}"
 chmod 755 "${HELPER_DEST}"
 
 if [[ -f "${ROOT_DIR}/Resources/AppIcon.icns" ]]; then
@@ -48,7 +68,7 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" <<EOF
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.1.0</string>
+    <string>${APP_VERSION}</string>
     <key>CFBundleVersion</key>
     <string>1</string>
     <key>LSMinimumSystemVersion</key>
