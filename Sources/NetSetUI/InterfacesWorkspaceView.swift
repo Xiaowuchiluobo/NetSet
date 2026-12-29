@@ -109,6 +109,12 @@ struct InterfacesWorkspaceView: View {
         .onChange(of: selectedInterface?.ipv4.mode) { _, newValue in
             if let newValue { selectedMode = newValue }
         }
+        .wifiPasswordSheet(controller: controller)
+        .task {
+            if controller.wifiStatus == nil, controller.wifiService != nil {
+                await controller.refreshWiFiStatus()
+            }
+        }
     }
 
     private var interfaceListPane: some View {
@@ -244,6 +250,22 @@ struct InterfacesWorkspaceView: View {
                         .foregroundStyle(.secondary)
                 }
 
+                if nic.kind == .wifi, let wifiStatus = controller.wifiStatus {
+                    HStack(spacing: 5) {
+                        WiFiSignalStrengthIcon(
+                            quality: wifiStatus.signalQuality,
+                            rssi: wifiStatus.rssi,
+                            snr: wifiStatus.snr,
+                            size: 10
+                        )
+                        Text(wifiCardPreviewText(wifiStatus))
+                            .font(.system(.caption2, design: .monospaced))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+
                 if nic.isExternalDebugCandidate {
                     HStack(spacing: 8) {
                         if controller.snapshot?.pendingRestoreInterfaceIDs.contains(nic.id) == true {
@@ -289,6 +311,9 @@ struct InterfacesWorkspaceView: View {
                     pendingRestoreWarningCard(nic)
                 }
                 basicInfoCard(nic)
+                if nic.kind == .wifi {
+                    WiFiDetailAndSwitcherCard(controller: controller)
+                }
                 ipv4MultiAddressCard(nic)
                 gatewayAndDNSCard(nic)
             }
@@ -800,6 +825,22 @@ struct InterfacesWorkspaceView: View {
               let toIdx = ids.firstIndex(of: targetNIC.id) else { return }
         ids.swapAt(fromIdx, toIdx)
         Task { await controller.reorderInterfaces(orderedIDs: ids) }
+    }
+
+    private func wifiCardPreviewText(_ status: WiFiStatusSnapshot) -> String {
+        if !status.isPowerOn { return "Wi-Fi 已关闭" }
+        guard status.isConnected else { return "未连接 Wi-Fi" }
+        var parts: [String] = []
+        if let ssid = status.ssid, !ssid.isEmpty {
+            parts.append(ssid)
+        }
+        if let rssi = status.rssi, rssi < 0 {
+            parts.append("\(rssi) dBm")
+        }
+        if let rate = status.formattedTransmitRate {
+            parts.append(rate)
+        }
+        return parts.isEmpty ? "已连接" : parts.joined(separator: " · ")
     }
 
     private func parseDNSInput(_ raw: String) -> [String] {

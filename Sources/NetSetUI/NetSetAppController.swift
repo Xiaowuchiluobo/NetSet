@@ -10,6 +10,8 @@ public final class NetSetAppController {
 
     private let liveService: any NetworkServiceProtocol
     private let mockService: any NetworkServiceProtocol
+    private let liveWiFiService: (any WiFiServiceProtocol)?
+    private let mockWiFiService: (any WiFiServiceProtocol)?
 
     public var snapshot: NetworkSnapshot?
     public var isLoading: Bool = false
@@ -23,6 +25,20 @@ public final class NetSetAppController {
         case .mock: return mockService
         }
     }
+
+    /// The Wi-Fi service backing the currently selected data source mode, if configured.
+    public var wifiService: (any WiFiServiceProtocol)? {
+        switch dataSourceMode {
+        case .live: return liveWiFiService
+        case .mock: return mockWiFiService
+        }
+    }
+
+    public private(set) var wifiStatus: WiFiStatusSnapshot?
+    public private(set) var scannedWiFiNetworks: [WiFiNetworkSummary] = []
+    public private(set) var isScanningWiFi: Bool = false
+    public private(set) var isJoiningWiFi: Bool = false
+    public var pendingWiFiPasswordSSID: String?
 
     public private(set) var dataSourceMode: DataSourceMode
     public let supportsModeSwitching: Bool
@@ -49,6 +65,7 @@ public final class NetSetAppController {
 
     private var toastClearTask: Task<Void, Never>?
     private var changeObserverTask: Task<Void, Never>?
+    private var wifiLocationRefreshTask: Task<Void, Never>?
     private var lastObservedPendingRestoreIDs: Set<String> = []
     private var attemptedAutoRestoreIDs: Set<String> = []
     private var hasDeferredChangeEvents = false
@@ -58,10 +75,13 @@ public final class NetSetAppController {
     public init(
         service: any NetworkServiceProtocol,
         tools: [any NetToolModule],
-        trafficStreamProvider: (@Sendable () -> AsyncStream<TrafficSnapshot>)? = nil
+        trafficStreamProvider: (@Sendable () -> AsyncStream<TrafficSnapshot>)? = nil,
+        wifiService: (any WiFiServiceProtocol)? = nil
     ) {
         self.liveService = service
         self.mockService = service
+        self.liveWiFiService = wifiService
+        self.mockWiFiService = wifiService
         self.tools = tools
         self.dataSourceMode = .mock
         self.supportsModeSwitching = false
@@ -74,10 +94,14 @@ public final class NetSetAppController {
         mockService: any NetworkServiceProtocol,
         initialMode: DataSourceMode = .live,
         tools: [any NetToolModule],
-        trafficStreamProvider: (@Sendable () -> AsyncStream<TrafficSnapshot>)? = nil
+        trafficStreamProvider: (@Sendable () -> AsyncStream<TrafficSnapshot>)? = nil,
+        liveWiFiService: (any WiFiServiceProtocol)? = nil,
+        mockWiFiService: (any WiFiServiceProtocol)? = nil
     ) {
         self.liveService = liveService
         self.mockService = mockService
+        self.liveWiFiService = liveWiFiService
+        self.mockWiFiService = mockWiFiService
         self.tools = tools
         self.dataSourceMode = initialMode
         self.supportsModeSwitching = true
@@ -144,6 +168,7 @@ public final class NetSetAppController {
             if !supportsModeSwitching {
                 dataSourceMode = newSnapshot.dataSourceMode
             }
+            await refreshWiFiStatus()
             if triggerAutoRestore {
                 await processPendingRestoreDetection()
             } else {
@@ -162,8 +187,15 @@ public final class NetSetAppController {
         guard supportsModeSwitching, mode != dataSourceMode else { return }
         changeObserverTask?.cancel()
         changeObserverTask = nil
+        wifiLocationRefreshTask?.cancel()
+        wifiLocationRefreshTask = nil
         dataSourceMode = mode
         errorMessage = nil
+        scannedWiFiNetworks = []
+        pendingWiFiPasswordSSID = nil
+        wifiStatus = nil
+        isScanningWiFi = false
+        isJoiningWiFi = false
         // A mode switch breaks the "continuously pending" continuity, so both guard
         // bookkeeping sets start fresh for the new data source.
         lastObservedPendingRestoreIDs = []
@@ -182,6 +214,151 @@ public final class NetSetAppController {
                 guard !Task.isCancelled else { break }
                 await self?.handleChangeEvent()
             }
+        }
+    }
+
+    // MARK: - Wi-Fi Status, Scanning & Switching
+
+    public func refreshWiFiStatus() async {
+        guard let wifiService else {
+            wifiStatus = nil
+            return
+        }
+        let modeAtStart = dataSourceMode
+        let status = await wifiService.fetchStatus()
+        guard !Task.isCancelled, dataSourceMode == modeAtStart else { return }
+        wifiStatus = status
+        if !scannedWiFiNetworks.isEmpty {
+            updateScannedWiFiSelection(
+                connectedSSID: status.isConnected ? status.ssid : nil,
+                savedSSIDs: status.savedSSIDs
+            )
+        }
+    }
+
+    public func scanWiFiNetworks(forceRefresh: Bool = false) async {
+        guard let wifiService else { return }
+        let modeAtStart = dataSourceMode
+        isScanningWiFi = true
+        defer {
+            if dataSourceMode == modeAtStart {
+                isScanningWiFi = false
+            }
+        }
+        do {
+            let networks = try await wifiService.scanNetworks(forceRefresh: forceRefresh)
+            guard !Task.isCancelled, dataSourceMode == modeAtStart else { return }
+            scannedWiFiNetworks = networks
+        } catch is CancellationError {
+            return
+        } catch {
+            guard !Task.isCancelled, dataSourceMode == modeAtStart else { return }
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    @discardableResult
+    public func connectWiFi(ssid: String, password: String? = nil) async -> Bool {
+        guard let wifiService else { return false }
+        let modeAtStart = dataSourceMode
+        isJoiningWiFi = true
+        defer {
+            if dataSourceMode == modeAtStart {
+                isJoiningWiFi = false
+            }
+        }
+        do {
+            let updatedStatus = try await wifiService.connect(ssid: ssid, password: password)
+            guard !Task.isCancelled, dataSourceMode == modeAtStart else { return false }
+            wifiStatus = updatedStatus
+            pendingWiFiPasswordSSID = nil
+            errorMessage = nil
+            if !scannedWiFiNetworks.isEmpty {
+                updateScannedWiFiSelection(
+                    connectedSSID: updatedStatus.ssid ?? ssid,
+                    savedSSIDs: updatedStatus.savedSSIDs
+                )
+            }
+            await refresh()
+            showToast("已切换 Wi-Fi 至「\(ssid)」")
+            return true
+        } catch let wifiError as WiFiServiceError {
+            guard !Task.isCancelled, dataSourceMode == modeAtStart else { return false }
+            if case .passwordRequired(let target) = wifiError {
+                pendingWiFiPasswordSSID = target
+                errorMessage = nil
+                return false
+            }
+            errorMessage = wifiError.errorDescription
+            return false
+        } catch is CancellationError {
+            return false
+        } catch {
+            guard !Task.isCancelled, dataSourceMode == modeAtStart else { return false }
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    public func setWiFiPower(_ on: Bool) async {
+        guard let wifiService else { return }
+        let modeAtStart = dataSourceMode
+        do {
+            let updatedStatus = try await wifiService.setPower(on)
+            guard !Task.isCancelled, dataSourceMode == modeAtStart else { return }
+            wifiStatus = updatedStatus
+            errorMessage = nil
+            if !on {
+                scannedWiFiNetworks = []
+                pendingWiFiPasswordSSID = nil
+            }
+            await refresh()
+            showToast(on ? "已开启 Wi-Fi" : "已关闭 Wi-Fi")
+        } catch is CancellationError {
+            return
+        } catch {
+            guard !Task.isCancelled, dataSourceMode == modeAtStart else { return }
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    public func requestWiFiLocationPermission() {
+        wifiService?.requestLocationAuthorization()
+        wifiLocationRefreshTask?.cancel()
+        wifiLocationRefreshTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(1500))
+            guard !Task.isCancelled, let self else { return }
+            await self.refreshWiFiStatus()
+            if self.wifiStatus?.locationAuthorization.isAuthorized != true {
+                try? await Task.sleep(for: .milliseconds(2500))
+                guard !Task.isCancelled else { return }
+                await self.refreshWiFiStatus()
+            }
+        }
+    }
+
+    public func openWiFiLocationPrivacySettings() {
+        wifiService?.openLocationPrivacySettings()
+    }
+
+    public func openSystemWiFiSettings() {
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.wifi-settings-extension") else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    private func updateScannedWiFiSelection(connectedSSID: String?, savedSSIDs: [String]) {
+        let savedSet = Set(savedSSIDs)
+        scannedWiFiNetworks = scannedWiFiNetworks.map { net in
+            var copy = net
+            copy.isCurrent = (connectedSSID != nil && net.ssid == connectedSSID)
+            if savedSet.contains(net.ssid) {
+                copy.isSaved = true
+            }
+            return copy
+        }.sorted { lhs, rhs in
+            if lhs.isCurrent != rhs.isCurrent { return lhs.isCurrent }
+            if lhs.isSaved != rhs.isSaved { return lhs.isSaved }
+            return lhs.rssi > rhs.rssi
         }
     }
 
