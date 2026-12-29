@@ -6,6 +6,7 @@ public actor MacOSNetworkService: NetworkServiceProtocol {
     private let executor: any PrivilegedExecutorProtocol
     private let store: NetSetConfigStore
     private let monitor: any NetworkChangeMonitoring
+    private let helperManager: any HelperManaging
 
     /// Tracks recent `IPv4AddressEntry.id -> address` mappings across snapshots because
     /// live `MacOSNetworkReader` calls generate fresh random UUIDs on each read.
@@ -14,14 +15,16 @@ public actor MacOSNetworkService: NetworkServiceProtocol {
 
     public init(
         reader: any NetworkSystemReading = MacOSNetworkReader(),
-        executor: any PrivilegedExecutorProtocol = AdminScriptExecutor(),
+        executor: any PrivilegedExecutorProtocol = AutoPrivilegedExecutor(),
         store: NetSetConfigStore = NetSetConfigStore(),
-        monitor: any NetworkChangeMonitoring = SCDynamicStoreMonitor()
+        monitor: any NetworkChangeMonitoring = SCDynamicStoreMonitor(),
+        helperManager: any HelperManaging = HelperInstaller()
     ) {
         self.reader = reader
         self.executor = executor
         self.store = store
         self.monitor = monitor
+        self.helperManager = helperManager
     }
 
     // MARK: - Internal Helpers
@@ -110,6 +113,7 @@ public actor MacOSNetworkService: NetworkServiceProtocol {
         async let locationTask = reader.readLocations()
         async let rawRoutesTask = reader.readRoutes()
         async let configTask = store.loadConfig()
+        async let helperStatusTask = helperManager.status()
 
         let (rawInterfaces, locationResult, rawRoutes, config) = try await (
             rawInterfacesTask,
@@ -117,6 +121,7 @@ public actor MacOSNetworkService: NetworkServiceProtocol {
             rawRoutesTask,
             configTask
         )
+        let helperStatus = await helperStatusTask
 
         let profilesByID = Dictionary(
             config.profiles.map { ($0.id, $0) },
@@ -190,7 +195,8 @@ public actor MacOSNetworkService: NetworkServiceProtocol {
             dataSourceMode: .live,
             lastUpdatedAt: Date(),
             pendingRestoreInterfaceIDs: pendingRestoreInterfaceIDs,
-            autoRestoreOnReplug: config.autoRestoreOnReplug
+            autoRestoreOnReplug: config.autoRestoreOnReplug,
+            helperStatus: helperStatus
         )
     }
 
@@ -757,6 +763,16 @@ public actor MacOSNetworkService: NetworkServiceProtocol {
 
     public func setAutoRestoreOnReplug(_ enabled: Bool) async throws -> NetworkSnapshot {
         try await store.setAutoRestoreOnReplug(enabled)
+        return try await fetchSnapshot()
+    }
+
+    public func installPrivilegedHelper() async throws -> NetworkSnapshot {
+        try await helperManager.install()
+        return try await fetchSnapshot()
+    }
+
+    public func uninstallPrivilegedHelper() async throws -> NetworkSnapshot {
+        try await helperManager.uninstall()
         return try await fetchSnapshot()
     }
 

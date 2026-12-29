@@ -116,12 +116,12 @@ final class WriterAndStoreTests: XCTestCase {
 
     func testAddAliasIP() throws {
         let commands = try PrivilegedCommandBuilder.buildCommands(for: .addAliasIP(bsdName: "en7", ip: "10.10.10.5", mask: "255.255.255.0"))
-        XCTAssertEqual(commands, ["/sbin/ifconfig en7 alias 10.10.10.5 255.255.255.0"])
+        XCTAssertEqual(commands, ["/sbin/ifconfig en7 inet 10.10.10.5 netmask 255.255.255.0 alias"])
     }
 
     func testRemoveAliasIPNeverAborts() throws {
         let commands = try PrivilegedCommandBuilder.buildCommands(for: .removeAliasIP(bsdName: "en7", ip: "10.10.10.5"))
-        XCTAssertEqual(commands, ["{ /sbin/ifconfig en7 -alias 10.10.10.5 2>/dev/null || true; }"])
+        XCTAssertEqual(commands, ["{ /sbin/ifconfig en7 inet 10.10.10.5 -alias 2>/dev/null || true; }"])
     }
 
     func testSetInterfaceEnabledOnAndOff() throws {
@@ -154,7 +154,7 @@ final class WriterAndStoreTests: XCTestCase {
 
     func testAddRouteWithoutGatewayOrInterfaceThrows() {
         assertThrowsNetworkError("缺少网关与网卡时应抛错") {
-            try PrivilegedCommandBuilder.buildCommands(for: .addRoute(destinationCIDR: "10.20.0.0/16", gateway: nil, interfaceName: nil))
+            _ = try PrivilegedCommandBuilder.buildCommands(for: .addRoute(destinationCIDR: "10.20.0.0/16", gateway: nil, interfaceName: nil))
         }
     }
 
@@ -172,7 +172,7 @@ final class WriterAndStoreTests: XCTestCase {
         let viaOperation = try PrivilegedCommandBuilder.buildCommands(for: .reorderServices(serviceNames: ["Wi-Fi", "AX88179A"]))
         XCTAssertEqual(viaOperation, ["/usr/sbin/networksetup -ordernetworkservices 'Wi-Fi' 'AX88179A'"])
         assertThrowsNetworkError("空列表应抛错") {
-            try PrivilegedCommandBuilder.buildReorderServicesCommand(serviceNames: [])
+            _ = try PrivilegedCommandBuilder.buildReorderServicesCommand(serviceNames: [])
         }
     }
 
@@ -201,24 +201,24 @@ final class WriterAndStoreTests: XCTestCase {
 
     func testRejectsInjectedBSDName() {
         assertThrowsNetworkError("网卡名注入分号命令应被拒绝") {
-            try PrivilegedCommandBuilder.buildCommands(for: .addAliasIP(bsdName: "en7; rm -rf /", ip: "10.0.0.5", mask: "255.255.255.0"))
+            _ = try PrivilegedCommandBuilder.buildCommands(for: .addAliasIP(bsdName: "en7; rm -rf /", ip: "10.0.0.5", mask: "255.255.255.0"))
         }
         assertThrowsNetworkError("网卡名含空格应被拒绝") {
-            try PrivilegedCommandBuilder.buildCommands(for: .setDHCP(bsdName: "en7 /tmp", serviceName: "USB LAN"))
+            _ = try PrivilegedCommandBuilder.buildCommands(for: .setDHCP(bsdName: "en7 /tmp", serviceName: "USB LAN"))
         }
     }
 
     func testRejectsInjectedIPv4() {
         assertThrowsNetworkError("IP 注入分号命令应被拒绝") {
-            try PrivilegedCommandBuilder.buildCommands(for: .addAliasIP(bsdName: "en7", ip: "1.2.3.4; id", mask: "255.255.255.0"))
+            _ = try PrivilegedCommandBuilder.buildCommands(for: .addAliasIP(bsdName: "en7", ip: "1.2.3.4; id", mask: "255.255.255.0"))
         }
         assertThrowsNetworkError("非法网关应被拒绝") {
-            try PrivilegedCommandBuilder.buildCommands(for: .setStaticPrimaryIP(
+            _ = try PrivilegedCommandBuilder.buildCommands(for: .setStaticPrimaryIP(
                 bsdName: "en7", serviceName: "USB LAN", ip: "10.0.0.5", mask: "255.255.255.0", router: "8.8.8; rm", dns: []
             ))
         }
         assertThrowsNetworkError("非法 DNS 应被拒绝") {
-            try PrivilegedCommandBuilder.buildCommands(for: .setStaticPrimaryIP(
+            _ = try PrivilegedCommandBuilder.buildCommands(for: .setStaticPrimaryIP(
                 bsdName: "en7", serviceName: "USB LAN", ip: "10.0.0.5", mask: "255.255.255.0", router: nil, dns: ["1.2.3.4; id"]
             ))
         }
@@ -226,31 +226,31 @@ final class WriterAndStoreTests: XCTestCase {
 
     func testRejectsNonContiguousSubnetMask() {
         assertThrowsNetworkError("非连续掩码应被拒绝") {
-            try PrivilegedCommandBuilder.buildCommands(for: .addAliasIP(bsdName: "en7", ip: "10.0.0.5", mask: "255.0.255.0"))
+            _ = try PrivilegedCommandBuilder.buildCommands(for: .addAliasIP(bsdName: "en7", ip: "10.0.0.5", mask: "255.0.255.0"))
         }
     }
 
     func testRejectsInvalidCIDR() {
         assertThrowsNetworkError("前缀超 32 的 CIDR 应被拒绝") {
-            try PrivilegedCommandBuilder.buildCommands(for: .addRoute(destinationCIDR: "10.0.0.0/33", gateway: "10.10.1.1", interfaceName: nil))
+            _ = try PrivilegedCommandBuilder.buildCommands(for: .addRoute(destinationCIDR: "10.0.0.0/33", gateway: "10.10.1.1", interfaceName: nil))
         }
         assertThrowsNetworkError("缺前缀的 CIDR 应被拒绝") {
-            try PrivilegedCommandBuilder.buildCommands(for: .addRoute(destinationCIDR: "10.0.0.0/x", gateway: nil, interfaceName: "en7"))
+            _ = try PrivilegedCommandBuilder.buildCommands(for: .addRoute(destinationCIDR: "10.0.0.0/x", gateway: nil, interfaceName: "en7"))
         }
     }
 
     func testRejectsControlCharactersInServiceName() {
         assertThrowsNetworkError("换行注入应被拒绝") {
-            try PrivilegedCommandBuilder.buildCommands(for: .setDHCP(bsdName: "en7", serviceName: "bad\nname"))
+            _ = try PrivilegedCommandBuilder.buildCommands(for: .setDHCP(bsdName: "en7", serviceName: "bad\nname"))
         }
         assertThrowsNetworkError("NUL 注入应被拒绝") {
-            try PrivilegedCommandBuilder.buildCommands(for: .setDHCP(bsdName: "en7", serviceName: "bad\u{0}name"))
+            _ = try PrivilegedCommandBuilder.buildCommands(for: .setDHCP(bsdName: "en7", serviceName: "bad\u{0}name"))
         }
         assertThrowsNetworkError("回车注入应被拒绝") {
-            try PrivilegedCommandBuilder.buildCommands(for: .switchLocation(name: "bad\rname"))
+            _ = try PrivilegedCommandBuilder.buildCommands(for: .switchLocation(name: "bad\rname"))
         }
         assertThrowsNetworkError("空服务名应被拒绝") {
-            try PrivilegedCommandBuilder.buildCommands(for: .setDHCP(bsdName: "en7", serviceName: "   "))
+            _ = try PrivilegedCommandBuilder.buildCommands(for: .setDHCP(bsdName: "en7", serviceName: "   "))
         }
     }
 

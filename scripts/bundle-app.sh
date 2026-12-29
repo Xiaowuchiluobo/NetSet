@@ -7,15 +7,20 @@ ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_BUNDLE="${ROOT_DIR}/build/${APP_NAME}.app"
 MACOS_DIR="${APP_BUNDLE}/Contents/MacOS"
 RESOURCES_DIR="${APP_BUNDLE}/Contents/Resources"
+HELPER_DIR="${APP_BUNDLE}/Contents/Library/HelperTools"
+HELPER_DEST="${HELPER_DIR}/com.netset.helper"
 
 cd "${ROOT_DIR}"
 swift build -c debug
 
 rm -rf "${APP_BUNDLE}"
-mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}"
+mkdir -p "${MACOS_DIR}" "${RESOURCES_DIR}" "${HELPER_DIR}"
 
 cp "${ROOT_DIR}/.build/debug/NetSetApp" "${MACOS_DIR}/${APP_NAME}"
 chmod +x "${MACOS_DIR}/${APP_NAME}"
+
+cp "${ROOT_DIR}/.build/debug/NetSetHelper" "${HELPER_DEST}"
+chmod 755 "${HELPER_DEST}"
 
 cat > "${APP_BUNDLE}/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -48,5 +53,6 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" <<EOF
 </plist>
 EOF
 
+codesign --force --sign - "${HELPER_DEST}"
 codesign --force --deep --sign - "${APP_BUNDLE}"
 echo "Bundled successfully: ${APP_BUNDLE}"

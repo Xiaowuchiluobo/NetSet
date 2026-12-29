@@ -12,7 +12,8 @@ let package = Package(
         .library(name: "NetSetMock", targets: ["NetSetMock"]),
         .library(name: "NetSetTools", targets: ["NetSetTools"]),
         .library(name: "NetSetUI", targets: ["NetSetUI"]),
-        .executable(name: "NetSetApp", targets: ["NetSetApp"])
+        .executable(name: "NetSetApp", targets: ["NetSetApp"]),
+        .executable(name: "NetSetHelper", targets: ["NetSetHelper"])
     ],
     targets: [
         .target(
@@ -37,6 +38,10 @@ let package = Package(
         .executableTarget(
             name: "NetSetApp",
             dependencies: ["NetSetCore", "NetSetEngine", "NetSetMock", "NetSetTools", "NetSetUI"]
+        ),
+        .executableTarget(
+            name: "NetSetHelper",
+            dependencies: ["NetSetCore", "NetSetEngine"]
         ),
         .testTarget(
             name: "NetSetCoreTests",

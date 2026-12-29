@@ -12,6 +12,18 @@ public enum DataSourceMode: String, Hashable, Codable, Sendable {
     }
 }
 
+public enum HelperDaemonStatus: Hashable, Codable, Sendable {
+    case notInstalled
+    case running(version: String)
+    case needsUpdate(installedVersion: String, bundledVersion: String)
+    case unavailable(reason: String)
+
+    public var isReady: Bool {
+        if case .running = self { return true }
+        return false
+    }
+}
+
 public enum NetworkServiceError: LocalizedError, Sendable, Equatable {
     case invalidIP(String)
     case invalidMask(String)
@@ -63,6 +75,7 @@ public struct NetworkSnapshot: Sendable, Equatable {
     public var lastUpdatedAt: Date
     public var pendingRestoreInterfaceIDs: Set<String>
     public var autoRestoreOnReplug: Bool
+    public var helperStatus: HelperDaemonStatus
 
     public init(
         interfaces: [NetworkInterface],
@@ -73,7 +86,8 @@ public struct NetworkSnapshot: Sendable, Equatable {
         dataSourceMode: DataSourceMode,
         lastUpdatedAt: Date = Date(),
         pendingRestoreInterfaceIDs: Set<String> = [],
-        autoRestoreOnReplug: Bool = true
+        autoRestoreOnReplug: Bool = true,
+        helperStatus: HelperDaemonStatus = .notInstalled
     ) {
         self.interfaces = interfaces
         self.locations = locations
@@ -84,6 +98,7 @@ public struct NetworkSnapshot: Sendable, Equatable {
         self.lastUpdatedAt = lastUpdatedAt
         self.pendingRestoreInterfaceIDs = pendingRestoreInterfaceIDs
         self.autoRestoreOnReplug = autoRestoreOnReplug
+        self.helperStatus = helperStatus
     }
 
     public var activeLocation: NetworkLocation? {
@@ -122,6 +137,8 @@ public protocol NetworkServiceProtocol: Sendable {
     func observeChanges() -> AsyncStream<Void>
     func restoreActiveProfile(onInterfaceID: String) async throws -> NetworkSnapshot
     func setAutoRestoreOnReplug(_ enabled: Bool) async throws -> NetworkSnapshot
+    func installPrivilegedHelper() async throws -> NetworkSnapshot
+    func uninstallPrivilegedHelper() async throws -> NetworkSnapshot
 }
 
 public extension NetworkServiceProtocol {
@@ -136,6 +153,14 @@ public extension NetworkServiceProtocol {
     }
 
     func setAutoRestoreOnReplug(_ enabled: Bool) async throws -> NetworkSnapshot {
+        try await fetchSnapshot()
+    }
+
+    func installPrivilegedHelper() async throws -> NetworkSnapshot {
+        try await fetchSnapshot()
+    }
+
+    func uninstallPrivilegedHelper() async throws -> NetworkSnapshot {
         try await fetchSnapshot()
     }
 }
