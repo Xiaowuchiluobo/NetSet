@@ -9,6 +9,7 @@ public enum NetSetToolRegistry {
             LiveRouteManagerToolModule(),
             LivePortTesterToolModule(),
             LivePingToolModule(),
+            LiveSubnetScanToolModule(),
             LiveArpTableToolModule()
         ]
     }
