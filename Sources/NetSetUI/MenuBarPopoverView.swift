@@ -9,6 +9,7 @@ public struct NetSetMenuBarRootView: View {
     @State private var quickIP = ""
     @State private var quickPrefix = 24
     @State private var hoveredIPID: UUID?
+    @State private var isWiFiSwitcherExpanded = false
     @FocusState private var quickIPFocused: Bool
 
     public init(controller: NetSetAppController, openMainWindow: @escaping () -> Void) {
@@ -107,11 +108,14 @@ public struct NetSetMenuBarRootView: View {
             }
         }
         .animation(.spring(response: 0.28, dampingFraction: 0.85), value: controller.toastMessage)
+        .wifiPasswordSheet(controller: controller)
         .task {
             controller.startTrafficMonitoring()
             controller.startObservingChanges()
             if controller.snapshot == nil {
                 await controller.refresh()
+            } else if controller.wifiStatus == nil {
+                await controller.refreshWiFiStatus()
             }
         }
     }
@@ -285,50 +289,159 @@ public struct NetSetMenuBarRootView: View {
     }
 
     private var dualStatusStrip: some View {
-        HStack(spacing: 8) {
+        let status = controller.wifiStatus
+        let isConnected = status?.isConnected ?? (wifiNIC?.linkStatus == .connected)
+        let quality: WiFiSignalQuality = {
+            if let status { return status.signalQuality }
+            return isConnected ? .good : .unavailable
+        }()
+        let iconColor = WiFiSignalStrengthIcon.color(for: quality)
+        let titleText: String = {
+            guard let status else { return "外网通道 · Wi-Fi" }
+            if !status.isPowerOn { return "Wi-Fi · 已关闭" }
+            if let ssid = status.ssid, !ssid.isEmpty { return "Wi-Fi · \(ssid)" }
+            return "外网通道 · Wi-Fi"
+        }()
+
+        return VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 8) {
-                Image(systemName: "wifi")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(wifiNIC?.linkStatus == .connected ? .green : .secondary)
-                    .frame(width: 24, height: 24)
-                    .background(
-                        (wifiNIC?.linkStatus == .connected ? Color.green : Color.secondary).opacity(0.14),
-                        in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    )
+                WiFiSignalStrengthIcon(
+                    quality: quality,
+                    rssi: status?.rssi,
+                    snr: status?.snr,
+                    size: 13
+                )
+                .frame(width: 24, height: 24)
+                .background(
+                    iconColor.opacity(0.14),
+                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
+
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 4) {
-                        Text("外网通道 · Wi-Fi")
+                        Text(titleText)
                             .font(.caption2.weight(.semibold))
+                            .lineLimit(1)
                         Circle()
-                            .fill(wifiNIC?.linkStatus == .connected ? Color.green : Color.secondary)
+                            .fill(isConnected ? Color.green : Color.secondary)
                             .frame(width: 5, height: 5)
+                        if status?.isSSIDRedactedByLocationPrivacy == true {
+                            Button {
+                                if status?.locationAuthorization == .notDetermined {
+                                    controller.requestWiFiLocationPermission()
+                                } else {
+                                    controller.openWiFiLocationPrivacySettings()
+                                }
+                            } label: {
+                                Text("显示 SSID")
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundStyle(.blue)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(Color.blue.opacity(0.12), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .help("授权定位服务以显示当前 Wi-Fi 名称")
+                        }
                     }
-                    Text(wifiNIC?.ipv4.primaryAddress?.address ?? "未连接")
+                    Text(wifiNIC?.ipv4.primaryAddress?.address ?? (isConnected ? "已连接" : "未连接"))
                         .font(.system(.caption2, design: .monospaced))
                         .foregroundStyle(.secondary)
                 }
+
                 Spacer(minLength: 0)
+
                 VStack(alignment: .trailing, spacing: 3) {
                     if let wifi = wifiNIC {
                         liveSpeedReadout(bsdName: wifi.bsdName)
                     }
+                    HStack(spacing: 4) {
+                        if controller.wifiService != nil {
+                            Button {
+                                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                                    isWiFiSwitcherExpanded.toggle()
+                                }
+                                if isWiFiSwitcherExpanded {
+                                    Task {
+                                        if controller.wifiStatus == nil {
+                                            await controller.refreshWiFiStatus()
+                                        }
+                                        if controller.wifiStatus?.isPowerOn == true && controller.scannedWiFiNetworks.isEmpty {
+                                            await controller.scanWiFiNetworks(forceRefresh: false)
+                                        }
+                                    }
+                                }
+                            } label: {
+                                HStack(spacing: 2) {
+                                    Text("切换")
+                                        .font(.system(size: 9, weight: .semibold))
+                                    Image(systemName: isWiFiSwitcherExpanded ? "chevron.up" : "chevron.down")
+                                        .font(.system(size: 7, weight: .bold))
+                                }
+                                .foregroundStyle(Color.accentColor)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.accentColor.opacity(0.12), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        } else {
+                            Text("保持在线")
+                                .font(.system(size: 9, weight: .medium))
+                                .foregroundStyle(.green)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.green.opacity(0.12), in: Capsule())
+                        }
+                    }
+                }
+            }
+
+            if let status, status.isConnected,
+               (status.rssi != nil || status.formattedTransmitRate != nil || status.channelBand != .unknown) {
+                HStack(spacing: 6) {
+                    if let rssi = status.rssi, rssi < 0 {
+                        Text("RSSI \(rssi) dBm")
+                            .font(.system(size: 10, design: .monospaced))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                    if let rate = status.formattedTransmitRate {
+                        Text("·")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                        Text(rate)
+                            .font(.system(size: 10, design: .monospaced))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                    }
+                    if status.channelBand != .unknown {
+                        Text(status.channelBand.compactLabel)
+                            .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(.green)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Color.green.opacity(0.12), in: Capsule())
+                    }
+                    Spacer(minLength: 0)
                     Text("保持在线")
                         .font(.system(size: 9, weight: .medium))
                         .foregroundStyle(.green)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color.green.opacity(0.12), in: Capsule())
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity)
-            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(Color.green.opacity(0.24), lineWidth: 1)
-            )
+
+            if isWiFiSwitcherExpanded && controller.wifiService != nil {
+                Divider()
+                MenuBarWiFiSwitcherPanel(controller: controller, openMainWindow: openMainWindow)
+            }
         }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity)
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder((isConnected ? Color.green : Color.primary).opacity(isConnected ? 0.24 : 0.10), lineWidth: 1)
+        )
     }
 
     private func externalNICCard(_ nic: NetworkInterface) -> some View {
