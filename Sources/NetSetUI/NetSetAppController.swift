@@ -200,6 +200,20 @@ public final class NetSetAppController {
         }
     }
 
+    /// Appends a route rule to an existing device profile, skipping duplicate destinations.
+    public func saveRouteToProfile(profileID: UUID, rule: ProfileRouteRule) async {
+        guard let snapshot, let index = snapshot.profiles.firstIndex(where: { $0.id == profileID }) else { return }
+        var updated = snapshot.profiles[index]
+        guard !updated.routes.contains(where: { $0.destinationCIDR == rule.destinationCIDR }) else {
+            showToast("方案「\(updated.name)」已存在网段 \(rule.destinationCIDR) 的路由，未重复添加")
+            return
+        }
+        updated.routes.append(rule)
+        let profileName = updated.name
+        await saveDeviceProfile(updated)
+        showToast("已将路由 \(rule.destinationCIDR) 保存到「\(profileName)」")
+    }
+
     public func deleteDeviceProfile(_ profileID: UUID) async {
         await perform("已删除设备方案") {
             try await service.deleteDeviceProfile(profileID)
@@ -265,18 +279,54 @@ public final class NetSetAppController {
         errorMessage = nil
     }
 
-    public func makeToolContext(selectedInterfaceID: String? = nil) -> ToolLaunchContext {
+    public func makeToolContext(
+        selectedInterfaceID: String? = nil,
+        prefillHost: String? = nil,
+        prefillMask: String? = nil,
+        onOpenTool: (@MainActor @Sendable (String, String?) -> Void)? = nil
+    ) -> ToolLaunchContext {
         ToolLaunchContext(
             interfaces: snapshot?.interfaces ?? [],
             routes: snapshot?.routes ?? [],
+            profiles: snapshot?.profiles ?? [],
             selectedInterfaceID: selectedInterfaceID,
+            prefillHost: prefillHost,
+            prefillMask: prefillMask,
             onApplyIPToInterface: { [weak self] interfaceID, entry in
                 guard let self else { return }
                 Task { @MainActor in
                     await self.addAliasIP(entry, toInterfaceID: interfaceID)
                 }
             },
-            onOpenTool: nil
+            onAddRoute: { [weak self] rule, interfaceName in
+                guard let self else { return }
+                Task { @MainActor in
+                    await self.addRoute(rule, interfaceName: interfaceName)
+                }
+            },
+            onDeleteRoute: { [weak self] routeID in
+                guard let self else { return }
+                Task { @MainActor in
+                    await self.deleteRoute(id: routeID)
+                }
+            },
+            onRefreshRoutes: { [weak self] in
+                guard let self else { return }
+                Task { @MainActor in
+                    await self.refresh()
+                }
+            },
+            onSaveRouteToProfile: { [weak self] profileID, rule in
+                guard let self else { return }
+                Task { @MainActor in
+                    await self.saveRouteToProfile(profileID: profileID, rule: rule)
+                }
+            },
+            onCopyText: { [weak self] text, label in
+                guard let self else { return }
+                self.copyToClipboard(text, label: label)
+            },
+            onOpenTool: onOpenTool
         )
     }
 

@@ -14,6 +14,7 @@ public struct NetSetMainWindowRootView: View {
     @State private var selection: SidebarDestination? = .interfaces
     @State private var selectedInterfaceID: String?
     @State private var dismissedHelperBanner = false
+    @State private var toolPrefillHost: String?
 
     public init(controller: NetSetAppController) {
         self.controller = controller
@@ -123,7 +124,12 @@ public struct NetSetMainWindowRootView: View {
                 ToolHostView(
                     controller: controller,
                     tool: tool,
-                    selectedInterfaceID: $selectedInterfaceID
+                    selectedInterfaceID: $selectedInterfaceID,
+                    prefillHost: toolPrefillHost,
+                    onOpenTool: { toolID, host in
+                        toolPrefillHost = host
+                        selection = .tool(toolID)
+                    }
                 )
             } else {
                 ContentUnavailableView("未找到工具模块", systemImage: "puzzlepiece.extension")
