@@ -219,6 +219,28 @@ final class SubnetScanTests: XCTestCase {
         XCTAssertEqual(invalidSrc, .offline)
     }
 
+    func testBuildPingArgumentsUsesNumericImmediateExitAndRetryInterval() {
+        XCTAssertEqual(
+            SubnetScanner.buildPingArguments(ip: "192.168.2.1", egress: .automatic, timeoutMs: 400),
+            ["-n", "-o", "-c", "2", "-i", "0.15", "-W", "400", "192.168.2.1"]
+        )
+        XCTAssertEqual(
+            SubnetScanner.buildPingArguments(ip: "192.168.2.1", egress: .automatic, timeoutMs: 400, probeCount: 1),
+            ["-n", "-o", "-c", "1", "-W", "400", "192.168.2.1"]
+        )
+        XCTAssertEqual(
+            SubnetScanner.buildPingArguments(ip: "192.168.2.1", egress: .interface(bsdName: "en0"), timeoutMs: 400),
+            ["-n", "-o", "-c", "2", "-i", "0.15", "-W", "400", "-b", "en0", "192.168.2.1"]
+        )
+        XCTAssertEqual(
+            SubnetScanner.buildPingArguments(ip: "192.168.2.1", egress: .sourceIP("192.168.2.79"), timeoutMs: 400),
+            ["-n", "-o", "-c", "2", "-i", "0.15", "-W", "400", "-S", "192.168.2.79", "192.168.2.1"]
+        )
+        XCTAssertNil(SubnetScanner.buildPingArguments(ip: "bad-ip", egress: .automatic, timeoutMs: 400))
+        XCTAssertNil(SubnetScanner.buildPingArguments(ip: "192.168.2.1", egress: .interface(bsdName: "en0;id"), timeoutMs: 400))
+        XCTAssertNil(SubnetScanner.buildPingArguments(ip: "192.168.2.1", egress: .sourceIP("999.0.0.1"), timeoutMs: 400))
+    }
+
     // MARK: - Registry
 
     @MainActor

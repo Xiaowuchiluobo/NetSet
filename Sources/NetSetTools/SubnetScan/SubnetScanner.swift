@@ -108,18 +108,27 @@ public enum SubnetScanner: Sendable {
         }
     }
 
-    public static func probeSingleHost(
+    internal static func buildPingArguments(
         ip: String,
         egress: SubnetEgressBinding,
-        timeoutMs: Int
-    ) async -> HostProbeState {
+        timeoutMs: Int,
+        probeCount: Int = 2
+    ) -> [String]? {
         let trimmedIP = ip.trimmingCharacters(in: .whitespacesAndNewlines)
         guard IPv4Validation.isValidIPv4(trimmedIP) else {
-            return .offline
+            return nil
         }
 
         let clampedTimeout = max(50, min(timeoutMs, 10_000))
-        var argv: [String] = ["-c", "1", "-W", String(clampedTimeout)]
+        let clampedCount = max(1, min(probeCount, 5))
+        // -n avoids reverse-DNS delays; -o exits immediately once any reply arrives;
+        // sending >= 2 packets with a 150ms interval avoids false offline results when
+        // Wi-Fi APs, VPN filters, or cold ARP caches drop icmp_seq 0.
+        var argv: [String] = ["-n", "-o", "-c", String(clampedCount)]
+        if clampedCount > 1 {
+            argv += ["-i", "0.15"]
+        }
+        argv += ["-W", String(clampedTimeout)]
 
         switch egress {
         case .automatic:
@@ -127,17 +136,34 @@ public enum SubnetScanner: Sendable {
         case .interface(let bsdName):
             let cleanBSD = bsdName.trimmingCharacters(in: .whitespacesAndNewlines)
             guard PingRunner.isValidBSDName(cleanBSD) else {
-                return .offline
+                return nil
             }
             argv += ["-b", cleanBSD]
         case .sourceIP(let src):
             let cleanSource = src.trimmingCharacters(in: .whitespacesAndNewlines)
             guard IPv4Validation.isValidIPv4(cleanSource) else {
-                return .offline
+                return nil
             }
             argv += ["-S", cleanSource]
         }
         argv.append(trimmedIP)
+        return argv
+    }
+
+    public static func probeSingleHost(
+        ip: String,
+        egress: SubnetEgressBinding,
+        timeoutMs: Int,
+        probeCount: Int = 2
+    ) async -> HostProbeState {
+        guard let argv = buildPingArguments(
+            ip: ip,
+            egress: egress,
+            timeoutMs: timeoutMs,
+            probeCount: probeCount
+        ) else {
+            return .offline
+        }
 
         guard !Task.isCancelled else {
             return .offline
@@ -163,6 +189,7 @@ public enum SubnetScanner: Sendable {
         localIPs: Set<String>,
         egress: SubnetEgressBinding,
         timeoutMs: Int = 400,
+        probeCount: Int = 2,
         maxConcurrency: Int = 32
     ) -> AsyncStream<SubnetHostResult> {
         let concurrency = max(1, min(64, maxConcurrency))
@@ -187,7 +214,8 @@ public enum SubnetScanner: Sendable {
                             let probeState = await probeSingleHost(
                                 ip: ip,
                                 egress: egress,
-                                timeoutMs: timeoutMs
+                                timeoutMs: timeoutMs,
+                                probeCount: probeCount
                             )
                             guard !Task.isCancelled else { return nil }
                             return SubnetHostResult(

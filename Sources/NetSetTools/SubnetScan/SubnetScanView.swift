@@ -56,11 +56,13 @@ private struct SubnetScanView: View {
     let context: ToolLaunchContext
 
     private static let timeoutOptions: [Int] = [250, 400, 800, 1500]
+    private static let probeCountOptions: [Int] = [1, 2, 3]
     private static let concurrencyOptions: [Int] = [16, 32, 64]
 
     @State private var targetInput = ""
     @State private var selectedEgress: SubnetEgressBinding = .automatic
     @State private var timeoutMs = 400
+    @State private var probeCount = 2
     @State private var maxConcurrency = 32
     @State private var viewMode: SubnetScanViewMode = .list
     @State private var onlineOnly = false
@@ -422,6 +424,20 @@ private struct SubnetScanView: View {
                     }
 
                     HStack(spacing: 6) {
+                        Text("发包")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        Picker("发包", selection: $probeCount) {
+                            ForEach(Self.probeCountOptions, id: \.self) { count in
+                                Text("\(count) 次").tag(count)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 74)
+                    }
+                    .help("每台主机最多发送的 ICMP 探测次数（收到首个回包即刻判定在线；默认 2 次可避免无线/冷 ARP 首包丢失误判）")
+
+                    HStack(spacing: 6) {
                         Text("并发")
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.secondary)
@@ -641,7 +657,7 @@ private struct SubnetScanView: View {
                 Text("厂商")
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Text("操作")
-                    .frame(width: 132, alignment: .trailing)
+                    .frame(width: 168, alignment: .trailing)
             }
             .font(.caption.weight(.semibold))
             .foregroundStyle(.secondary)
@@ -737,6 +753,7 @@ private struct SubnetScanView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                .fixedSize()
 
                 Button {
                     context.onOpenTool?("port-tester", item.ipAddress)
@@ -745,8 +762,9 @@ private struct SubnetScanView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                .fixedSize()
             }
-            .frame(width: 132, alignment: .trailing)
+            .frame(width: 168, alignment: .trailing)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 7)
@@ -1094,6 +1112,7 @@ private struct SubnetScanView: View {
         let runID = UUID()
         let chosenEgress = selectedEgress
         let chosenTimeoutMs = timeoutMs
+        let chosenProbeCount = probeCount
         let chosenConcurrency = maxConcurrency
         let localIPSet = localIPs
 
@@ -1126,6 +1145,7 @@ private struct SubnetScanView: View {
                 localIPs: localIPSet,
                 egress: chosenEgress,
                 timeoutMs: chosenTimeoutMs,
+                probeCount: chosenProbeCount,
                 maxConcurrency: chosenConcurrency
             )
 
