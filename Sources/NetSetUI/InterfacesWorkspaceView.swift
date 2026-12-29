@@ -14,6 +14,11 @@ struct InterfacesWorkspaceView: View {
     @State private var newIPAddress = ""
     @State private var newIPMask = "255.255.255.0"
     @State private var newIPLabel = ""
+    @FocusState private var focusedIPField: IPInputField?
+
+    private enum IPInputField: Hashable {
+        case ip, mask, label
+    }
 
     private var allInterfaces: [NetworkInterface] {
         (controller.snapshot?.interfaces ?? []).sorted { $0.serviceOrder < $1.serviceOrder }
@@ -32,23 +37,33 @@ struct InterfacesWorkspaceView: View {
             ?? visibleInterfaces.first
     }
 
+    private var parsedNewIP: Result<(address: String, subnetMask: String), NetworkServiceError>? {
+        let raw = newIPAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return nil }
+        return IPv4Validation.parseQuickIPv4Input(raw, fallbackMask: newIPMask)
+    }
+
+    private var newIPInputHasInlineMask: Bool {
+        let raw = newIPAddress.trimmingCharacters(in: .whitespacesAndNewlines)
+        return raw.contains("/") || raw.contains(where: \.isWhitespace)
+    }
+
     private var newIPValidationError: String? {
-        let ip = newIPAddress.trimmingCharacters(in: .whitespacesAndNewlines)
-        let mask = newIPMask.trimmingCharacters(in: .whitespacesAndNewlines)
-        if ip.isEmpty { return nil }
-        if !IPv4Validation.isValidIPv4(ip) { return "IPv4 地址格式无效" }
-        if !IPv4Validation.isValidSubnetMask(mask) { return "子网掩码必须为连续掩码" }
-        if let nic = selectedInterface, nic.ipv4.addresses.contains(where: { $0.address == ip }) {
-            return "该网卡已存在相同的 IP"
+        guard let result = parsedNewIP else { return nil }
+        switch result {
+        case .success(let parsed):
+            if let nic = selectedInterface, nic.ipv4.addresses.contains(where: { $0.address == parsed.address }) {
+                return "该网卡已存在相同的 IP"
+            }
+            return nil
+        case .failure(let error):
+            return error.errorDescription
         }
-        return nil
     }
 
     private var canAddNewIP: Bool {
-        let ip = newIPAddress.trimmingCharacters(in: .whitespacesAndNewlines)
-        let mask = newIPMask.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard IPv4Validation.isValidIPv4(ip), IPv4Validation.isValidSubnetMask(mask) else { return false }
-        if let nic = selectedInterface, nic.ipv4.addresses.contains(where: { $0.address == ip }) {
+        guard case .success(let parsed) = parsedNewIP else { return false }
+        if let nic = selectedInterface, nic.ipv4.addresses.contains(where: { $0.address == parsed.address }) {
             return false
         }
         return true
@@ -384,11 +399,13 @@ struct InterfacesWorkspaceView: View {
                     }
                 }
 
+                prominentAddStaticIPBox(for: nic)
+
                 if nic.ipv4.addresses.isEmpty {
                     HStack(spacing: 8) {
                         Image(systemName: "tray")
                             .foregroundStyle(.secondary)
-                        Text(nic.ipv4.mode == .disabled ? "当前接口 IPv4 已停用" : "暂无 IPv4 地址，可在下方添加静态地址")
+                        Text(nic.ipv4.mode == .disabled ? "当前接口 IPv4 已停用" : "暂无 IPv4 地址，在上方输入框输入并按回车即可添加")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
@@ -457,57 +474,109 @@ struct InterfacesWorkspaceView: View {
                         }
                     }
                 }
+            }
+        }
+    }
 
-                Divider()
+    private func prominentAddStaticIPBox(for nic: NetworkInterface) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "plus.circle.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                Text("快速新增静态 IP")
+                    .font(.subheadline.weight(.bold))
+                Spacer()
+                Text("支持 192.168.50.10 或 192.168.50.10/24 · 按 ↵ 回车自动添加")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
 
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("新增静态 IP")
-                        .font(.subheadline.weight(.medium))
+            HStack(spacing: 8) {
+                TextField("IP 地址 / CIDR，如 192.168.50.10/24", text: $newIPAddress)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(.callout, design: .monospaced))
+                    .focused($focusedIPField, equals: .ip)
+                    .onSubmit { submitNewIP(for: nic) }
 
-                    HStack(spacing: 8) {
-                        TextField("IP 地址，如 192.168.50.10", text: $newIPAddress)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(.callout, design: .monospaced))
-                        TextField("子网掩码", text: $newIPMask)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.system(.callout, design: .monospaced))
-                            .frame(width: 155)
-                        TextField("标签（如 管理口）", text: $newIPLabel)
-                            .textFieldStyle(.roundedBorder)
-                            .frame(width: 150)
-                        Button {
-                            let entry = IPv4AddressEntry(
-                                address: newIPAddress.trimmingCharacters(in: .whitespacesAndNewlines),
-                                subnetMask: newIPMask.trimmingCharacters(in: .whitespacesAndNewlines),
-                                label: newIPLabel.trimmingCharacters(in: .whitespacesAndNewlines),
-                                isPrimary: nic.ipv4.addresses.isEmpty
-                            )
-                            Task {
-                                await controller.addAliasIP(entry, toInterfaceID: nic.id)
-                                if controller.errorMessage == nil {
-                                    newIPAddress = ""
-                                    newIPLabel = ""
-                                }
-                            }
-                        } label: {
-                            Label("追加", systemImage: "plus")
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(!canAddNewIP)
-                    }
+                TextField("子网掩码", text: $newIPMask)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(.callout, design: .monospaced))
+                    .frame(width: 155)
+                    .disabled(newIPInputHasInlineMask)
+                    .opacity(newIPInputHasInlineMask ? 0.55 : 1)
+                    .focused($focusedIPField, equals: .mask)
+                    .onSubmit { submitNewIP(for: nic) }
 
-                    HStack {
-                        CIDRMaskPresetRow(currentMask: newIPMask) { mask in
-                            newIPMask = mask
-                        }
-                        Spacer()
-                        if let err = newIPValidationError {
-                            Text(err)
-                                .font(.caption)
-                                .foregroundStyle(.red)
-                        }
-                    }
+                TextField("标签（如 管理口）", text: $newIPLabel)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 150)
+                    .focused($focusedIPField, equals: .label)
+                    .onSubmit { submitNewIP(for: nic) }
+
+                Button {
+                    submitNewIP(for: nic)
+                } label: {
+                    Label("添加 ↵", systemImage: "plus.circle.fill")
+                        .font(.callout.weight(.semibold))
                 }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .disabled(!canAddNewIP)
+            }
+
+            HStack(spacing: 10) {
+                CIDRMaskPresetRow(currentMask: newIPMask) { mask in
+                    newIPMask = mask
+                }
+
+                if newIPInputHasInlineMask, case .success(let parsed) = parsedNewIP {
+                    StatusPill(
+                        text: "已识别掩码 \(parsed.subnetMask)",
+                        color: .blue,
+                        systemImage: "sparkles"
+                    )
+                }
+
+                Spacer()
+
+                if let err = newIPValidationError {
+                    Text(err)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.red)
+                }
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.accentColor.opacity(0.08))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(
+                    newIPValidationError != nil ? Color.red.opacity(0.55) : Color.accentColor.opacity(0.45),
+                    lineWidth: 1.5
+                )
+        )
+    }
+
+    private func submitNewIP(for nic: NetworkInterface) {
+        guard case .success(let parsed) = parsedNewIP else { return }
+        guard !nic.ipv4.addresses.contains(where: { $0.address == parsed.address }) else { return }
+        let entry = IPv4AddressEntry(
+            address: parsed.address,
+            subnetMask: parsed.subnetMask,
+            label: newIPLabel.trimmingCharacters(in: .whitespacesAndNewlines),
+            isPrimary: nic.ipv4.addresses.isEmpty
+        )
+        Task {
+            await controller.addAliasIP(entry, toInterfaceID: nic.id)
+            if controller.errorMessage == nil {
+                newIPAddress = ""
+                newIPLabel = ""
+                focusedIPField = .ip
             }
         }
     }

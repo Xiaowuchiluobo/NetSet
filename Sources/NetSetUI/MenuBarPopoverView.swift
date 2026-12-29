@@ -6,11 +6,10 @@ public struct NetSetMenuBarRootView: View {
     public let controller: NetSetAppController
     public let openMainWindow: () -> Void
 
-    @State private var showQuickAddForm = false
     @State private var quickIP = ""
-    @State private var quickMask = "255.255.255.0"
-    @State private var quickLabel = ""
+    @State private var quickPrefix = 24
     @State private var hoveredIPID: UUID?
+    @FocusState private var quickIPFocused: Bool
 
     public init(controller: NetSetAppController, openMainWindow: @escaping () -> Void) {
         self.controller = controller
@@ -34,19 +33,40 @@ public struct NetSetMenuBarRootView: View {
         return pinned.isEmpty ? Array(profiles.prefix(4)) : pinned
     }
 
+    private var quickFallbackMask: String {
+        IPv4Validation.mask(fromPrefixLength: quickPrefix) ?? "255.255.255.0"
+    }
+
+    private var quickParsedResult: Result<(address: String, subnetMask: String), NetworkServiceError>? {
+        let raw = quickIP.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return nil }
+        return IPv4Validation.parseQuickIPv4Input(raw, fallbackMask: quickFallbackMask)
+    }
+
     private var quickIPValidationError: String? {
-        let ip = quickIP.trimmingCharacters(in: .whitespacesAndNewlines)
-        let mask = quickMask.trimmingCharacters(in: .whitespacesAndNewlines)
-        if ip.isEmpty { return nil }
-        if !IPv4Validation.isValidIPv4(ip) { return "IPv4 地址格式无效" }
-        if !IPv4Validation.isValidSubnetMask(mask) { return "子网掩码无效" }
-        return nil
+        guard let result = quickParsedResult else { return nil }
+        switch result {
+        case .success(let parsed):
+            if let nic = activeExternalNIC, nic.ipv4.addresses.contains(where: { $0.address == parsed.address }) {
+                return "该网卡已存在 \(parsed.address)"
+            }
+            return nil
+        case .failure(let error):
+            return error.errorDescription
+        }
     }
 
     private var canSubmitQuickIP: Bool {
-        let ip = quickIP.trimmingCharacters(in: .whitespacesAndNewlines)
-        let mask = quickMask.trimmingCharacters(in: .whitespacesAndNewlines)
-        return IPv4Validation.isValidIPv4(ip) && IPv4Validation.isValidSubnetMask(mask)
+        guard case .success(let parsed) = quickParsedResult else { return false }
+        if let nic = activeExternalNIC, nic.ipv4.addresses.contains(where: { $0.address == parsed.address }) {
+            return false
+        }
+        return true
+    }
+
+    private var quickInputIncludesMask: Bool {
+        let raw = quickIP.trimmingCharacters(in: .whitespacesAndNewlines)
+        return raw.contains("/") || raw.contains(where: \.isWhitespace)
     }
 
     public var body: some View {
@@ -83,7 +103,6 @@ public struct NetSetMenuBarRootView: View {
             }
         }
         .animation(.spring(response: 0.28, dampingFraction: 0.85), value: controller.toastMessage)
-        .animation(.easeInOut(duration: 0.2), value: showQuickAddForm)
         .task {
             if controller.snapshot == nil {
                 await controller.refresh()
@@ -103,16 +122,8 @@ public struct NetSetMenuBarRootView: View {
                         in: RoundedRectangle(cornerRadius: 7, style: .continuous)
                     )
                 VStack(alignment: .leading, spacing: 0) {
-                    HStack(spacing: 5) {
-                        Text("NetSet")
-                            .font(.subheadline.weight(.bold))
-                        Text("原型 A")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.blue)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(Color.blue.opacity(0.12), in: Capsule())
-                    }
+                    Text("NetSet")
+                        .font(.subheadline.weight(.bold))
                     if let mode = snapshot?.dataSourceMode {
                         Text(mode == .mock ? "Mock 演示模式" : "实时系统模式")
                             .font(.caption2)
@@ -237,20 +248,12 @@ public struct NetSetMenuBarRootView: View {
 
                     Spacer()
 
-                    Button {
-                        showQuickAddForm.toggle()
-                    } label: {
-                        Image(systemName: showQuickAddForm ? "minus.circle.fill" : "plus.circle.fill")
-                            .font(.system(size: 16))
-                            .foregroundStyle(Color.accentColor)
-                    }
-                    .buttonStyle(.plain)
-                    .help(showQuickAddForm ? "收起快速添加" : "快速追加静态 IP")
+                    Text("MAC: \(nic.macAddress)")
+                        .font(.system(.caption2, design: .monospaced))
+                        .foregroundStyle(.secondary)
                 }
 
-                Text("MAC: \(nic.macAddress)")
-                    .font(.system(.caption2, design: .monospaced))
-                    .foregroundStyle(.secondary)
+                quickAddBar(for: nic)
 
                 if nic.ipv4.addresses.isEmpty {
                     HStack {
@@ -314,60 +317,100 @@ public struct NetSetMenuBarRootView: View {
                         }
                     }
                 }
-
-                if showQuickAddForm {
-                    quickAddForm(for: nic)
-                }
             }
         }
     }
 
-    private func quickAddForm(for nic: NetworkInterface) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Divider()
+    private func quickAddBar(for nic: NetworkInterface) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
-                TextField("IP 如 192.168.50.10", text: $quickIP)
-                    .textFieldStyle(.roundedBorder)
+                Image(systemName: "plus.circle.fill")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Color.accentColor)
+
+                TextField("快速添加 IP，如 192.168.1.50/24 ↵", text: $quickIP)
+                    .textFieldStyle(.plain)
                     .font(.system(.caption, design: .monospaced))
-                TextField("掩码", text: $quickMask)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(.caption, design: .monospaced))
-                    .frame(width: 118)
-            }
-            CIDRMaskPresetRow(currentMask: quickMask) { selected in
-                quickMask = selected
-            }
-            HStack(spacing: 6) {
-                TextField("备注标签（可选）", text: $quickLabel)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.caption)
-                Button("添加") {
-                    let entry = IPv4AddressEntry(
-                        address: quickIP.trimmingCharacters(in: .whitespacesAndNewlines),
-                        subnetMask: quickMask.trimmingCharacters(in: .whitespacesAndNewlines),
-                        label: quickLabel.trimmingCharacters(in: .whitespacesAndNewlines),
-                        isPrimary: false
-                    )
-                    Task {
-                        await controller.addAliasIP(entry, toInterfaceID: nic.id)
-                        if controller.errorMessage == nil {
-                            quickIP = ""
-                            quickLabel = ""
-                            showQuickAddForm = false
+                    .focused($quickIPFocused)
+                    .onSubmit {
+                        submitQuickIP(for: nic)
+                    }
+
+                Menu {
+                    ForEach(NetSetPalette.maskPresets, id: \.prefix) { preset in
+                        Button {
+                            quickPrefix = preset.prefix
+                        } label: {
+                            HStack {
+                                Text("/\(preset.prefix)  (\(preset.mask))")
+                                if quickPrefix == preset.prefix {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
                         }
+                    }
+                } label: {
+                    Text(quickInputIncludesMask ? "自动" : "/\(quickPrefix)")
+                        .font(.system(.caption2, design: .monospaced).weight(.semibold))
+                        .foregroundStyle(quickInputIncludesMask ? Color.secondary : Color.accentColor)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                }
+                .menuStyle(.borderlessButton)
+                .fixedSize()
+                .help("默认子网前缀（若输入中包含 /xx 将自动覆盖）")
+
+                Button {
+                    submitQuickIP(for: nic)
+                } label: {
+                    HStack(spacing: 2) {
+                        Image(systemName: "plus")
+                            .font(.system(size: 9, weight: .bold))
+                        Text("添加")
+                            .font(.caption2.weight(.semibold))
                     }
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
                 .disabled(!canSubmitQuickIP)
             }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(
+                        quickIPValidationError != nil ? Color.red.opacity(0.6) : Color.accentColor.opacity(0.42),
+                        lineWidth: 1.2
+                    )
+            )
+
             if let err = quickIPValidationError {
                 Text(err)
                     .font(.caption2)
                     .foregroundStyle(.red)
+                    .padding(.leading, 4)
             }
         }
-        .padding(.top, 2)
+    }
+
+    private func submitQuickIP(for nic: NetworkInterface) {
+        guard case .success(let parsed) = quickParsedResult else { return }
+        guard !nic.ipv4.addresses.contains(where: { $0.address == parsed.address }) else { return }
+        let entry = IPv4AddressEntry(
+            address: parsed.address,
+            subnetMask: parsed.subnetMask,
+            label: "快捷添加",
+            isPrimary: nic.ipv4.addresses.isEmpty
+        )
+        Task {
+            await controller.addAliasIP(entry, toInterfaceID: nic.id)
+            if controller.errorMessage == nil {
+                quickIP = ""
+                quickIPFocused = true
+            }
+        }
     }
 
     private var profileGridSection: some View {

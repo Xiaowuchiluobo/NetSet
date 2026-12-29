@@ -274,6 +274,11 @@ struct ProfileEditorSheet: View {
     @State private var newRouteGW = ""
     @State private var newRouteDirect = false
     @State private var newRouteNote = ""
+    @FocusState private var focusedSheetField: SheetField?
+
+    private enum SheetField: Hashable {
+        case ip, mask, label, routeCIDR, routeGW, routeNote
+    }
 
     private enum TargetMode: Hashable {
         case anyExternal
@@ -303,10 +308,33 @@ struct ProfileEditorSheet: View {
         }
     }
 
+    private var parsedSheetIP: Result<(address: String, subnetMask: String), NetworkServiceError>? {
+        let raw = newIP.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return nil }
+        return IPv4Validation.parseQuickIPv4Input(raw, fallbackMask: newMask)
+    }
+
+    private var sheetIPHasInlineMask: Bool {
+        let raw = newIP.trimmingCharacters(in: .whitespacesAndNewlines)
+        return raw.contains("/") || raw.contains(where: \.isWhitespace)
+    }
+
+    private var sheetIPValidationError: String? {
+        guard let result = parsedSheetIP else { return nil }
+        switch result {
+        case .success(let parsed):
+            if draft.ipv4.addresses.contains(where: { $0.address == parsed.address }) {
+                return "方案中已存在 \(parsed.address)"
+            }
+            return nil
+        case .failure(let error):
+            return error.errorDescription
+        }
+    }
+
     private var canAddIP: Bool {
-        IPv4Validation.isValidIPv4(newIP.trimmingCharacters(in: .whitespacesAndNewlines))
-            && IPv4Validation.isValidSubnetMask(newMask.trimmingCharacters(in: .whitespacesAndNewlines))
-            && !draft.ipv4.addresses.contains(where: { $0.address == newIP.trimmingCharacters(in: .whitespacesAndNewlines) })
+        guard case .success(let parsed) = parsedSheetIP else { return false }
+        return !draft.ipv4.addresses.contains(where: { $0.address == parsed.address })
     }
 
     private var canAddRoute: Bool {
@@ -344,7 +372,8 @@ struct ProfileEditorSheet: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(!canSave)
-                .keyboardShortcut(.defaultAction)
+                .keyboardShortcut("s", modifiers: .command)
+                .help("保存方案 (⌘S)")
             }
             .padding(18)
 
@@ -440,32 +469,67 @@ struct ProfileEditorSheet: View {
                                 }
                             }
 
-                            HStack(spacing: 8) {
-                                TextField("IPv4 地址", text: $newIP)
-                                    .textFieldStyle(.roundedBorder)
-                                    .font(.system(.caption, design: .monospaced))
-                                TextField("子网掩码", text: $newMask)
-                                    .textFieldStyle(.roundedBorder)
-                                    .font(.system(.caption, design: .monospaced))
-                                    .frame(width: 135)
-                                TextField("标签", text: $newLabel)
-                                    .textFieldStyle(.roundedBorder)
-                                    .frame(width: 110)
-                                Button("添加") {
-                                    draft.ipv4.addresses.append(
-                                        IPv4AddressEntry(
-                                            address: newIP.trimmingCharacters(in: .whitespacesAndNewlines),
-                                            subnetMask: newMask.trimmingCharacters(in: .whitespacesAndNewlines),
-                                            label: newLabel.trimmingCharacters(in: .whitespacesAndNewlines),
-                                            isPrimary: draft.ipv4.addresses.isEmpty
-                                        )
-                                    )
-                                    newIP = ""
-                                    newLabel = ""
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "plus.circle.fill")
+                                        .foregroundStyle(Color.accentColor)
+                                    Text("快速添加静态 IP")
+                                        .font(.caption.weight(.bold))
+                                    Spacer()
+                                    Text("支持 CIDR · 按 ↵ 自动添加")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
                                 }
-                                .disabled(!canAddIP)
+
+                                HStack(spacing: 8) {
+                                    TextField("IP / CIDR，如 192.168.1.50/24", text: $newIP)
+                                        .textFieldStyle(.roundedBorder)
+                                        .font(.system(.caption, design: .monospaced))
+                                        .focused($focusedSheetField, equals: .ip)
+                                        .onSubmit { submitSheetIP() }
+                                    TextField("子网掩码", text: $newMask)
+                                        .textFieldStyle(.roundedBorder)
+                                        .font(.system(.caption, design: .monospaced))
+                                        .frame(width: 135)
+                                        .disabled(sheetIPHasInlineMask)
+                                        .opacity(sheetIPHasInlineMask ? 0.55 : 1)
+                                        .focused($focusedSheetField, equals: .mask)
+                                        .onSubmit { submitSheetIP() }
+                                    TextField("标签", text: $newLabel)
+                                        .textFieldStyle(.roundedBorder)
+                                        .frame(width: 110)
+                                        .focused($focusedSheetField, equals: .label)
+                                        .onSubmit { submitSheetIP() }
+                                    Button {
+                                        submitSheetIP()
+                                    } label: {
+                                        Label("添加 ↵", systemImage: "plus.circle.fill")
+                                            .font(.caption.weight(.semibold))
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    .controlSize(.small)
+                                    .disabled(!canAddIP)
+                                }
+
+                                HStack(spacing: 8) {
+                                    CIDRMaskPresetRow(currentMask: newMask) { newMask = $0 }
+                                    Spacer()
+                                    if let err = sheetIPValidationError {
+                                        Text(err)
+                                            .font(.caption2)
+                                            .foregroundStyle(.red)
+                                    }
+                                }
                             }
-                            CIDRMaskPresetRow(currentMask: newMask) { newMask = $0 }
+                            .padding(10)
+                            .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .strokeBorder(
+                                        sheetIPValidationError != nil ? Color.red.opacity(0.55) : Color.accentColor.opacity(0.42),
+                                        lineWidth: 1.3
+                                    )
+                            )
                         }
                     }
 
@@ -496,30 +560,25 @@ struct ProfileEditorSheet: View {
                                 TextField("目标网段 10.20.0.0/16", text: $newRouteCIDR)
                                     .textFieldStyle(.roundedBorder)
                                     .font(.system(.caption, design: .monospaced))
+                                    .focused($focusedSheetField, equals: .routeCIDR)
+                                    .onSubmit { submitSheetRoute() }
                                 if !newRouteDirect {
                                     TextField("网关 10.10.1.1", text: $newRouteGW)
                                         .textFieldStyle(.roundedBorder)
                                         .font(.system(.caption, design: .monospaced))
                                         .frame(width: 130)
+                                        .focused($focusedSheetField, equals: .routeGW)
+                                        .onSubmit { submitSheetRoute() }
                                 }
                                 Toggle("直连", isOn: $newRouteDirect)
                                     .controlSize(.small)
                                 TextField("备注", text: $newRouteNote)
                                     .textFieldStyle(.roundedBorder)
                                     .frame(width: 110)
+                                    .focused($focusedSheetField, equals: .routeNote)
+                                    .onSubmit { submitSheetRoute() }
                                 Button("添加") {
-                                    let gw = newRouteGW.trimmingCharacters(in: .whitespacesAndNewlines)
-                                    draft.routes.append(
-                                        ProfileRouteRule(
-                                            destinationCIDR: newRouteCIDR.trimmingCharacters(in: .whitespacesAndNewlines),
-                                            gateway: newRouteDirect || gw.isEmpty ? nil : gw,
-                                            useInterfaceDirectly: newRouteDirect,
-                                            note: newRouteNote.trimmingCharacters(in: .whitespacesAndNewlines)
-                                        )
-                                    )
-                                    newRouteCIDR = ""
-                                    newRouteGW = ""
-                                    newRouteNote = ""
+                                    submitSheetRoute()
                                 }
                                 .disabled(!canAddRoute)
                             }
@@ -539,5 +598,38 @@ struct ProfileEditorSheet: View {
             }
         }
         .frame(width: 680, height: 610)
+    }
+
+    private func submitSheetIP() {
+        guard case .success(let parsed) = parsedSheetIP else { return }
+        guard !draft.ipv4.addresses.contains(where: { $0.address == parsed.address }) else { return }
+        draft.ipv4.addresses.append(
+            IPv4AddressEntry(
+                address: parsed.address,
+                subnetMask: parsed.subnetMask,
+                label: newLabel.trimmingCharacters(in: .whitespacesAndNewlines),
+                isPrimary: draft.ipv4.addresses.isEmpty
+            )
+        )
+        newIP = ""
+        newLabel = ""
+        focusedSheetField = .ip
+    }
+
+    private func submitSheetRoute() {
+        guard canAddRoute else { return }
+        let gw = newRouteGW.trimmingCharacters(in: .whitespacesAndNewlines)
+        draft.routes.append(
+            ProfileRouteRule(
+                destinationCIDR: newRouteCIDR.trimmingCharacters(in: .whitespacesAndNewlines),
+                gateway: newRouteDirect || gw.isEmpty ? nil : gw,
+                useInterfaceDirectly: newRouteDirect,
+                note: newRouteNote.trimmingCharacters(in: .whitespacesAndNewlines)
+            )
+        )
+        newRouteCIDR = ""
+        newRouteGW = ""
+        newRouteNote = ""
+        focusedSheetField = .routeCIDR
     }
 }

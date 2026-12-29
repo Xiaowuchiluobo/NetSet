@@ -30,6 +30,50 @@ final class NetSetCoreTests: XCTestCase {
         XCTAssertFalse(IPv4Validation.isValidCIDR("10.20.0.0"))
     }
 
+    func testQuickIPv4InputParsing() {
+        switch IPv4Validation.parseQuickIPv4Input("192.168.50.10", fallbackMask: "255.255.255.0") {
+        case .success(let parsed):
+            XCTAssertEqual(parsed.address, "192.168.50.10")
+            XCTAssertEqual(parsed.subnetMask, "255.255.255.0")
+        case .failure(let error):
+            XCTFail("Unexpected failure: \(error)")
+        }
+
+        switch IPv4Validation.parseQuickIPv4Input("10.20.30.40/16", fallbackMask: "255.255.255.0") {
+        case .success(let parsed):
+            XCTAssertEqual(parsed.address, "10.20.30.40")
+            XCTAssertEqual(parsed.subnetMask, "255.255.0.0")
+        case .failure(let error):
+            XCTFail("Unexpected failure: \(error)")
+        }
+
+        switch IPv4Validation.parseQuickIPv4Input("172.16.0.5 255.255.255.252") {
+        case .success(let parsed):
+            XCTAssertEqual(parsed.address, "172.16.0.5")
+            XCTAssertEqual(parsed.subnetMask, "255.255.255.252")
+        case .failure(let error):
+            XCTFail("Unexpected failure: \(error)")
+        }
+
+        if case .failure(let err) = IPv4Validation.parseQuickIPv4Input("999.1.1.1") {
+            XCTAssertEqual(err, .invalidIP("999.1.1.1"))
+        } else {
+            XCTFail("Expected invalidIP failure")
+        }
+
+        if case .failure(let err) = IPv4Validation.parseQuickIPv4Input("10.0.0.1/33") {
+            XCTAssertEqual(err, .invalidCIDR("10.0.0.1/33"))
+        } else {
+            XCTFail("Expected invalidCIDR failure")
+        }
+
+        if case .failure(let err) = IPv4Validation.parseQuickIPv4Input("10.0.0.1 255.0.255.0") {
+            XCTAssertEqual(err, .invalidMask("255.0.255.0"))
+        } else {
+            XCTFail("Expected invalidMask failure")
+        }
+    }
+
     func testMockNetworkServiceInitialSnapshotAndProfileSwitch() async throws {
         let service = MockNetworkService()
         let initial = try await service.fetchSnapshot()

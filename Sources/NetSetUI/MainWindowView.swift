@@ -127,12 +127,12 @@ public struct NetSetMainWindowRootView: View {
 
     private var currentTitle: String {
         switch selection {
-        case .interfaces, .none: return "网卡与多 IP · 原型 A"
-        case .profiles: return "设备方案 · 原型 A"
-        case .locations: return "系统位置 · 原型 A"
+        case .interfaces, .none: return "网卡与多 IP"
+        case .profiles: return "设备方案"
+        case .locations: return "系统位置"
         case .tool(let id):
             let name = controller.tools.first(where: { $0.id == id })?.title ?? "工具"
-            return "\(name) · 原型 A"
+            return name
         }
     }
 

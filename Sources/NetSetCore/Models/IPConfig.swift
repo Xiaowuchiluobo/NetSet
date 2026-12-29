@@ -138,4 +138,55 @@ public enum IPv4Validation {
         }
         return true
     }
+
+    /// Parses quick static IP input such as "192.168.50.10/24", "192.168.50.10 255.255.0.0",
+    /// or plain "192.168.50.10" (using `fallbackMask`).
+    public static func parseQuickIPv4Input(
+        _ raw: String,
+        fallbackMask: String = "255.255.255.0"
+    ) -> Result<(address: String, subnetMask: String), NetworkServiceError> {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanFallback = fallbackMask.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if trimmed.contains("/") {
+            let parts = trimmed.split(separator: "/", omittingEmptySubsequences: false)
+            guard parts.count == 2 else {
+                return .failure(.invalidCIDR(trimmed))
+            }
+            let ip = String(parts[0]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let prefixStr = String(parts[1]).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard isValidIPv4(ip) else {
+                return .failure(.invalidIP(ip))
+            }
+            guard !prefixStr.isEmpty, prefixStr.allSatisfy(\.isNumber),
+                  let prefix = Int(prefixStr), let resolvedMask = mask(fromPrefixLength: prefix) else {
+                return .failure(.invalidCIDR(trimmed))
+            }
+            return .success((address: ip, subnetMask: resolvedMask))
+        }
+
+        let wsParts = trimmed.split(whereSeparator: \.isWhitespace)
+        if wsParts.count >= 2 {
+            let ip = String(wsParts[0])
+            let explicitMask = String(wsParts[1])
+            guard wsParts.count == 2 else {
+                return .failure(.invalidIP(trimmed))
+            }
+            guard isValidIPv4(ip) else {
+                return .failure(.invalidIP(ip))
+            }
+            guard isValidSubnetMask(explicitMask) else {
+                return .failure(.invalidMask(explicitMask))
+            }
+            return .success((address: ip, subnetMask: explicitMask))
+        }
+
+        guard isValidIPv4(trimmed) else {
+            return .failure(.invalidIP(trimmed))
+        }
+        guard isValidSubnetMask(cleanFallback) else {
+            return .failure(.invalidMask(cleanFallback))
+        }
+        return .success((address: trimmed, subnetMask: cleanFallback))
+    }
 }

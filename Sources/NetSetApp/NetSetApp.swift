@@ -21,7 +21,7 @@ struct NetSetApp: App {
     )
 
     var body: some Scene {
-        Window("NetSet · 原型 A（原生卡片工作台）", id: "main") {
+        Window("NetSet", id: "main") {
             NetSetMainWindowRootView(controller: controller)
                 .frame(minWidth: 1020, minHeight: 650)
         }
@@ -36,7 +36,7 @@ struct NetSetApp: App {
                 }
             )
         } label: {
-            Label("NetSet A", systemImage: "network")
+            Label("NetSet", systemImage: "network")
         }
         .menuBarExtraStyle(.window)
     }
