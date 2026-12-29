@@ -976,4 +976,49 @@ final class MacOSNetworkServiceTests: XCTestCase {
 
         XCTAssertTrue(env.executor.batches.isEmpty, "纯本地操作必须 0 次提权执行")
     }
+
+    func testAddAliasIPOnUnpluggedHardwareReturnsFriendlyErrorWithoutCallingIfconfig() async throws {
+        let unplugged = NetworkInterface(
+            id: "en6#2",
+            bsdName: "en6",
+            hardwarePortName: "USB 10/100/1000 LAN",
+            macAddress: "—",
+            kind: .externalEthernet,
+            linkStatus: .disconnected,
+            serviceOrder: 2,
+            isEnabled: true,
+            ipv4: IPv4Configuration(
+                mode: .staticManual,
+                addresses: [IPv4AddressEntry(address: "10.0.0.200", subnetMask: "255.255.255.0", isPrimary: true)]
+            ),
+            serviceName: "USB 10/100/1000 LAN 2",
+            isHardwarePresent: false
+        )
+        let env = try makeService(interfaces: [unplugged], routes: [])
+        defer { try? FileManager.default.removeItem(at: env.configURL.deletingLastPathComponent()) }
+
+        do {
+            _ = try await env.service.addAliasIP(
+                IPv4AddressEntry(address: "192.168.10.20", subnetMask: "255.255.255.0", isPrimary: false),
+                toInterfaceID: "en6#2"
+            )
+            XCTFail("期望未接入网卡添加副 IP 抛友好错误")
+        } catch let error as NetworkServiceError {
+            guard case .operationFailed(let message) = error else {
+                XCTFail("期望 operationFailed，实际为 \(error)")
+                return
+            }
+            XCTAssertTrue(message.contains("未插入电脑"), "错误文案应提示网卡未插入电脑: \(message)")
+            XCTAssertTrue(message.contains("en6"), "错误文案应包含 BSD 名: \(message)")
+        }
+        XCTAssertTrue(env.executor.batches.isEmpty, "未插入网卡添加副 IP 不应调用 ifconfig")
+
+        _ = try await env.service.resetInterfaceToDHCP(interfaceID: "en6#2")
+        XCTAssertEqual(env.executor.batches.count, 1)
+        XCTAssertEqual(
+            env.executor.batches[0],
+            [.setDHCP(bsdName: "en6", serviceName: "USB 10/100/1000 LAN 2")],
+            "未插入网卡恢复 DHCP 应跳过 removeAliasIP，仅执行 networksetup setDHCP"
+        )
+    }
 }

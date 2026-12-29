@@ -34,6 +34,9 @@ struct InterfacesWorkspaceView: View {
             return match
         }
         return visibleInterfaces.first(where: { $0.isExternalDebugCandidate && $0.linkStatus == .connected })
+            ?? visibleInterfaces.first(where: { $0.isExternalDebugCandidate && $0.isHardwarePresent })
+            ?? visibleInterfaces.first(where: { $0.isHardwarePresent && $0.linkStatus == .connected })
+            ?? visibleInterfaces.first(where: { $0.isHardwarePresent })
             ?? visibleInterfaces.first
     }
 
@@ -217,7 +220,7 @@ struct InterfacesWorkspaceView: View {
 
                 HStack(spacing: 6) {
                     StatusPill(
-                        text: nic.linkStatus.displayTitle,
+                        text: nic.effectiveStatusTitle,
                         color: NetSetPalette.linkColor(for: nic.linkStatus),
                         showDot: true
                     )
@@ -300,6 +303,7 @@ struct InterfacesWorkspaceView: View {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .strokeBorder(isSelected ? accent.opacity(0.75) : Color.primary.opacity(0.08), lineWidth: isSelected ? 1.6 : 1)
             )
+            .opacity(!nic.isHardwarePresent && !nic.isVirtual && nic.isEnabled ? 0.72 : 1.0)
         }
         .buttonStyle(.plain)
     }
@@ -314,11 +318,34 @@ struct InterfacesWorkspaceView: View {
                 if nic.kind == .wifi {
                     WiFiDetailAndSwitcherCard(controller: controller)
                 }
+                if nic.isEnabled && !nic.isHardwarePresent && !nic.isVirtual {
+                    unpluggedHardwareBanner(nic)
+                }
                 ipv4MultiAddressCard(nic)
                 gatewayAndDNSCard(nic)
             }
             .padding(20)
         }
+    }
+
+    private func unpluggedHardwareBanner(_ nic: NetworkInterface) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "cable.connector.slash")
+                .font(.callout)
+                .foregroundStyle(.orange)
+            Text("该网卡（\(nic.bsdName)）当前未插入电脑：可修改系统主 IP 或恢复 DHCP，但需插上对应物理网卡后才能添加多个静态副 IP。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.orange.opacity(0.35), lineWidth: 1)
+        )
     }
 
     private func pendingRestoreWarningCard(_ nic: NetworkInterface) -> some View {
@@ -376,7 +403,7 @@ struct InterfacesWorkspaceView: View {
                                 Text(nic.displayName)
                                     .font(.title3.weight(.semibold))
                                 StatusPill(
-                                    text: nic.linkStatus.displayTitle,
+                                    text: nic.effectiveStatusTitle,
                                     color: NetSetPalette.linkColor(for: nic.linkStatus),
                                     showDot: true
                                 )
@@ -590,13 +617,14 @@ struct InterfacesWorkspaceView: View {
                 TextField("IP 地址 / CIDR，如 192.168.50.10/24", text: $newIPAddress)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(.callout, design: .monospaced))
+                    .frame(minWidth: 165)
                     .focused($focusedIPField, equals: .ip)
                     .onSubmit { submitNewIP(for: nic) }
 
                 TextField("子网掩码", text: $newIPMask)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(.callout, design: .monospaced))
-                    .frame(width: 155)
+                    .frame(width: 136)
                     .disabled(newIPInputHasInlineMask)
                     .opacity(newIPInputHasInlineMask ? 0.55 : 1)
                     .focused($focusedIPField, equals: .mask)
@@ -604,7 +632,7 @@ struct InterfacesWorkspaceView: View {
 
                 TextField("标签（如 管理口）", text: $newIPLabel)
                     .textFieldStyle(.roundedBorder)
-                    .frame(width: 150)
+                    .frame(width: 116)
                     .focused($focusedIPField, equals: .label)
                     .onSubmit { submitNewIP(for: nic) }
 
@@ -616,6 +644,7 @@ struct InterfacesWorkspaceView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
+                .fixedSize()
                 .disabled(!canAddNewIP)
             }
 

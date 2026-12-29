@@ -21,6 +21,7 @@ public struct NetSetMenuBarRootView: View {
 
     private var activeExternalNIC: NetworkInterface? {
         snapshot?.externalDebugInterfaces.first(where: { $0.linkStatus == .connected })
+            ?? snapshot?.externalDebugInterfaces.first(where: { $0.isHardwarePresent })
             ?? snapshot?.externalDebugInterfaces.first
     }
 

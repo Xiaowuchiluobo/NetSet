@@ -60,6 +60,7 @@ public struct NetworkInterface: Identifiable, Hashable, Codable, Sendable {
     public var ipv4: IPv4Configuration
     public var activeProfileID: UUID?
     public var serviceName: String?
+    public var isHardwarePresent: Bool
 
     public init(
         id: String,
@@ -75,7 +76,8 @@ public struct NetworkInterface: Identifiable, Hashable, Codable, Sendable {
         isEnabled: Bool = true,
         ipv4: IPv4Configuration = IPv4Configuration(),
         activeProfileID: UUID? = nil,
-        serviceName: String? = nil
+        serviceName: String? = nil,
+        isHardwarePresent: Bool = true
     ) {
         self.id = id
         self.bsdName = bsdName
@@ -91,13 +93,23 @@ public struct NetworkInterface: Identifiable, Hashable, Codable, Sendable {
         self.ipv4 = ipv4
         self.activeProfileID = activeProfileID
         self.serviceName = serviceName
+        self.isHardwarePresent = isHardwarePresent
     }
 
     public var displayName: String {
         if let alias = customAlias?.trimmingCharacters(in: .whitespacesAndNewlines), !alias.isEmpty {
             return alias
         }
+        if let serviceName = serviceName?.trimmingCharacters(in: .whitespacesAndNewlines), !serviceName.isEmpty {
+            return serviceName
+        }
         return hardwarePortName
+    }
+
+    public var effectiveStatusTitle: String {
+        if !isEnabled { return LinkStatus.disabled.displayTitle }
+        if !isHardwarePresent && !isVirtual { return "未接入设备" }
+        return linkStatus.displayTitle
     }
 
     public var isVirtual: Bool {

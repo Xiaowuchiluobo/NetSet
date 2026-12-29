@@ -54,6 +54,33 @@ final class MacOSParsersTests: XCTestCase {
         )
     }
 
+    func testParseNetworkServiceOrderWithLeadingDisabledServiceNeverCollidesOrder() {
+        let fixture = """
+        An asterisk (*) denotes that a network service is disabled.
+        (*) USB 10/100/1000 LAN
+        (Hardware Port: USB 10/100/1000 LAN, Device: en6)
+
+        (1) USB 10/100/1000 LAN 2
+        (Hardware Port: USB 10/100/1000 LAN, Device: en6)
+
+        (2) USB 10/100/1000 LAN 3
+        (Hardware Port: USB 10/100/1000 LAN, Device: en6)
+
+        (3) AX88179A
+        (Hardware Port: AX88179A, Device: en11)
+        """
+
+        let services = MacOSCommandParsers.parseNetworkServiceOrder(fixture)
+        XCTAssertEqual(services.map(\.order), [1, 2, 3, 4])
+        XCTAssertEqual(services.map(\.serviceName), [
+            "USB 10/100/1000 LAN",
+            "USB 10/100/1000 LAN 2",
+            "USB 10/100/1000 LAN 3",
+            "AX88179A"
+        ])
+        XCTAssertEqual(services.map(\.isEnabled), [false, true, true, true])
+    }
+
     func testParseHardwarePorts() {
         let fixture = """
 

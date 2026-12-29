@@ -22,6 +22,7 @@ public struct NetSetMainWindowRootView: View {
 
     private var activeExternalNIC: NetworkInterface? {
         controller.snapshot?.externalDebugInterfaces.first(where: { $0.linkStatus == .connected })
+            ?? controller.snapshot?.externalDebugInterfaces.first(where: { $0.isHardwarePresent })
             ?? controller.snapshot?.externalDebugInterfaces.first
     }
 

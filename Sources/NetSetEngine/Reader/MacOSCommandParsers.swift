@@ -170,7 +170,7 @@ public enum MacOSCommandParsers {
                     resolvedOrder = nextOrder
                 } else if let parsedOrder = Int(token) {
                     isEnabled = true
-                    resolvedOrder = parsedOrder
+                    resolvedOrder = max(nextOrder, parsedOrder)
                 } else {
                     continue
                 }

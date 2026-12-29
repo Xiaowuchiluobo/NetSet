@@ -226,6 +226,11 @@ public actor MacOSNetworkService: NetworkServiceProtocol {
         let serviceName = try Self.resolveServiceName(for: targetNIC)
         let bsdName = try Self.requireBSDName(for: targetNIC)
 
+        if (profile.ipv4.mode == .staticManual && profile.ipv4.addresses.count > 1)
+            || profile.routes.contains(where: \.useInterfaceDirectly) {
+            try Self.requireHardwarePresent(for: targetNIC, action: "应用多 IP 或直连路由方案")
+        }
+
         var batch: [PrivilegedOperation] = []
         let newIPSet: Set<String>
         if profile.ipv4.mode == .staticManual {
@@ -234,7 +239,7 @@ public actor MacOSNetworkService: NetworkServiceProtocol {
             newIPSet = []
         }
 
-        if !bsdName.isEmpty {
+        if !bsdName.isEmpty && targetNIC.isHardwarePresent {
             for oldEntry in targetNIC.ipv4.addresses {
                 let oldIP = Self.trimmed(oldEntry.address)
                 if !newIPSet.contains(oldIP) {
@@ -324,6 +329,10 @@ public actor MacOSNetworkService: NetworkServiceProtocol {
         let serviceName = try Self.resolveServiceName(for: nic)
         let bsdName = try Self.requireBSDName(for: nic)
 
+        if config.mode == .staticManual && config.addresses.count > 1 {
+            try Self.requireHardwarePresent(for: nic, action: "配置多个静态 IP")
+        }
+
         var batch: [PrivilegedOperation] = []
         let newIPSet: Set<String>
         if config.mode == .staticManual {
@@ -332,7 +341,7 @@ public actor MacOSNetworkService: NetworkServiceProtocol {
             newIPSet = []
         }
 
-        if !bsdName.isEmpty {
+        if !bsdName.isEmpty && nic.isHardwarePresent {
             for oldEntry in nic.ipv4.addresses {
                 let oldIP = Self.trimmed(oldEntry.address)
                 if !newIPSet.contains(oldIP) {
@@ -413,6 +422,7 @@ public actor MacOSNetworkService: NetworkServiceProtocol {
                 )
             ]
         } else {
+            try Self.requireHardwarePresent(for: nic, action: "添加静态副 IP")
             batch = [.addAliasIP(bsdName: bsdName, ip: ip, mask: mask)]
         }
 
@@ -436,6 +446,7 @@ public actor MacOSNetworkService: NetworkServiceProtocol {
 
         let batch: [PrivilegedOperation]
         if !isPrimary || remaining.isEmpty {
+            try Self.requireHardwarePresent(for: nic, action: "移除副 IP")
             batch = [.removeAliasIP(bsdName: bsdName, ip: Self.trimmed(target.address))]
         } else {
             let serviceName = try Self.resolveServiceName(for: nic)
@@ -448,17 +459,19 @@ public actor MacOSNetworkService: NetworkServiceProtocol {
                     mask: Self.trimmed(nextPrimary.subnetMask),
                     router: Self.trimmedNonEmpty(nic.ipv4.router),
                     dns: Self.cleanedDNS(nic.ipv4.dnsServers)
-                ),
-                .removeAliasIP(bsdName: bsdName, ip: Self.trimmed(target.address))
-            ]
-            for extra in remaining.dropFirst() {
-                ops.append(
-                    .addAliasIP(
-                        bsdName: bsdName,
-                        ip: Self.trimmed(extra.address),
-                        mask: Self.trimmed(extra.subnetMask)
-                    )
                 )
+            ]
+            if nic.isHardwarePresent {
+                ops.append(.removeAliasIP(bsdName: bsdName, ip: Self.trimmed(target.address)))
+                for extra in remaining.dropFirst() {
+                    ops.append(
+                        .addAliasIP(
+                            bsdName: bsdName,
+                            ip: Self.trimmed(extra.address),
+                            mask: Self.trimmed(extra.subnetMask)
+                        )
+                    )
+                }
             }
             batch = ops
         }
@@ -479,6 +492,9 @@ public actor MacOSNetworkService: NetworkServiceProtocol {
 
         let bsdName = try Self.requireBSDName(for: nic)
         let serviceName = try Self.resolveServiceName(for: nic)
+        if nic.ipv4.addresses.count > 1 {
+            try Self.requireHardwarePresent(for: nic, action: "重排多 IP 别名")
+        }
 
         var batch: [PrivilegedOperation] = [
             .setStaticPrimaryIP(
@@ -518,7 +534,7 @@ public actor MacOSNetworkService: NetworkServiceProtocol {
         let bsdName = try Self.requireBSDName(for: nic)
 
         var batch: [PrivilegedOperation] = []
-        if !bsdName.isEmpty {
+        if !bsdName.isEmpty && nic.isHardwarePresent {
             for entry in nic.ipv4.addresses {
                 batch.append(.removeAliasIP(bsdName: bsdName, ip: Self.trimmed(entry.address)))
             }
@@ -829,9 +845,11 @@ public actor MacOSNetworkService: NetworkServiceProtocol {
             let nonWiFi = interfaces.filter { $0.kind != .wifi }
             resolved = nonWiFi.first(where: { $0.macAddress.caseInsensitiveCompare(macAddress) == .orderedSame })
                 ?? nonWiFi.first(where: { $0.isExternalDebugCandidate && $0.linkStatus == .connected })
+                ?? nonWiFi.first(where: { $0.isExternalDebugCandidate && $0.isHardwarePresent })
                 ?? nonWiFi.first(where: { $0.isExternalDebugCandidate })
         case .anyConnectedExternalEthernet:
             resolved = interfaces.first(where: { $0.isExternalDebugCandidate && $0.linkStatus == .connected })
+                ?? interfaces.first(where: { $0.isExternalDebugCandidate && $0.isHardwarePresent })
                 ?? interfaces.first(where: { $0.isExternalDebugCandidate })
         }
 
@@ -857,6 +875,16 @@ public actor MacOSNetworkService: NetworkServiceProtocol {
             throw NetworkServiceError.operationFailed("网卡 \(interface.id) 缺少 BSD 设备名称")
         }
         return bsdName
+    }
+
+    private static func requireHardwarePresent(for interface: NetworkInterface, action: String) throws {
+        guard interface.isHardwarePresent else {
+            let bsd = trimmed(interface.bsdName)
+            let devHint = bsd.isEmpty ? "" : "（\(bsd)）"
+            throw NetworkServiceError.operationFailed(
+                "网卡「\(interface.displayName)」\(devHint) 当前未插入电脑，系统内核中不存在该设备，无法\(action)。请先插上对应外接网卡后再试。"
+            )
+        }
     }
 
     private static func validateIPv4Configuration(_ config: IPv4Configuration) throws {

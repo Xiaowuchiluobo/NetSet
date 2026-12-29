@@ -22,7 +22,7 @@ public struct MacOSNetworkReader: NetworkSystemReading {
     }
 
     private struct ServiceDetails: Sendable {
-        let order: Int
+        let index: Int
         let info: ParsedServiceIPv4Info?
         let dnsServers: [String]
     }
@@ -56,8 +56,8 @@ public struct MacOSNetworkReader: NetworkSystemReading {
         let hardwarePorts = MacOSCommandParsers.parseHardwarePorts(hardwarePortsOut.stdout)
         let ifconfigMap = MacOSCommandParsers.parseIfconfig(ifconfigOut.stdout)
 
-        let detailsByOrder = await withTaskGroup(of: ServiceDetails.self) { group in
-            for service in services {
+        let detailsByIndex = await withTaskGroup(of: ServiceDetails.self) { group in
+            for (index, service) in services.enumerated() {
                 group.addTask {
                     async let infoOut = try? Self.runCommand(
                         executable: "/usr/sbin/networksetup",
@@ -88,7 +88,7 @@ public struct MacOSNetworkReader: NetworkSystemReading {
                     }
 
                     return ServiceDetails(
-                        order: service.order,
+                        index: index,
                         info: parsedInfo,
                         dnsServers: parsedDNS
                     )
@@ -97,7 +97,7 @@ public struct MacOSNetworkReader: NetworkSystemReading {
 
             var map: [Int: ServiceDetails] = [:]
             for await detail in group {
-                map[detail.order] = detail
+                map[detail.index] = detail
             }
             return map
         }
@@ -107,7 +107,7 @@ public struct MacOSNetworkReader: NetworkSystemReading {
         var coveredDevices = Set<String>()
         var maxOrder = 0
 
-        for service in services {
+        for (index, service) in services.enumerated() {
             maxOrder = max(maxOrder, service.order)
 
             let bsdName = service.device ?? ""
@@ -132,7 +132,7 @@ public struct MacOSNetworkReader: NetworkSystemReading {
 
             let hwPort = bsdName.isEmpty ? nil : hardwarePorts[bsdName]
             let ifInfo = bsdName.isEmpty ? nil : ifconfigMap[bsdName]
-            let detail = detailsByOrder[service.order]
+            let detail = detailsByIndex[index]
             let getInfo = detail?.info
             let dnsServers = detail?.dnsServers ?? []
 
@@ -197,7 +197,8 @@ public struct MacOSNetworkReader: NetworkSystemReading {
                         dnsServers: dnsServers
                     ),
                     activeProfileID: nil,
-                    serviceName: service.serviceName
+                    serviceName: service.serviceName,
+                    isHardwarePresent: ifInfo != nil
                 )
             )
         }
@@ -246,7 +247,8 @@ public struct MacOSNetworkReader: NetworkSystemReading {
                         dnsServers: []
                     ),
                     activeProfileID: nil,
-                    serviceName: nil
+                    serviceName: nil,
+                    isHardwarePresent: true
                 )
             )
         }

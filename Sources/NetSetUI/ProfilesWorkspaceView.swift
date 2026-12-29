@@ -32,6 +32,7 @@ struct ProfilesWorkspaceView: View {
 
     private var connectedExternalNIC: NetworkInterface? {
         controller.snapshot?.externalDebugInterfaces.first(where: { $0.linkStatus == .connected })
+            ?? controller.snapshot?.externalDebugInterfaces.first(where: { $0.isHardwarePresent })
             ?? controller.snapshot?.externalDebugInterfaces.first
     }
 
