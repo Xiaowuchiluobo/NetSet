@@ -20,7 +20,8 @@ struct NetSetApp: App {
         liveService: MacOSNetworkService(),
         mockService: MockNetworkService(),
         initialMode: .live,
-        tools: NetSetToolRegistry.defaultModules
+        tools: NetSetToolRegistry.defaultModules,
+        trafficStreamProvider: { NetworkTrafficMonitor().snapshots(interval: .seconds(1)) }
     )
 
     var body: some Scene {
@@ -39,7 +40,17 @@ struct NetSetApp: App {
                 }
             )
         } label: {
-            Label("NetSet", systemImage: "network")
+            // The controller auto-starts traffic monitoring in its initializer (provider is
+            // non-nil), so these rates are already live the moment the label first renders —
+            // no user click needed and no SwiftUI state mutation during body evaluation.
+            let rate = controller.displayedMenuBarRate
+            Image(nsImage: MenuBarStatusRenderer.renderStatusImage(
+                displayStyle: controller.menuBarDisplayStyle,
+                rxBytesPerSec: rate.rxBytesPerSec,
+                txBytesPerSec: rate.txBytesPerSec,
+                hasConnectedExternalNIC: controller.hasConnectedExternalDebugNIC
+            ))
+            .accessibilityLabel("NetSet")
         }
         .menuBarExtraStyle(.window)
     }

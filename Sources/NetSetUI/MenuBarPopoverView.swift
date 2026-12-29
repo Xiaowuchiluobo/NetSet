@@ -108,6 +108,7 @@ public struct NetSetMenuBarRootView: View {
         }
         .animation(.spring(response: 0.28, dampingFraction: 0.85), value: controller.toastMessage)
         .task {
+            controller.startTrafficMonitoring()
             controller.startObservingChanges()
             if controller.snapshot == nil {
                 await controller.refresh()
@@ -307,12 +308,17 @@ public struct NetSetMenuBarRootView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
-                Text("保持在线")
-                    .font(.system(size: 9, weight: .medium))
-                    .foregroundStyle(.green)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color.green.opacity(0.12), in: Capsule())
+                VStack(alignment: .trailing, spacing: 3) {
+                    if let wifi = wifiNIC {
+                        liveSpeedReadout(bsdName: wifi.bsdName)
+                    }
+                    Text("保持在线")
+                        .font(.system(size: 9, weight: .medium))
+                        .foregroundStyle(.green)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Color.green.opacity(0.12), in: Capsule())
+                }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
@@ -361,9 +367,14 @@ public struct NetSetMenuBarRootView: View {
 
                     Spacer()
 
-                    Text("MAC: \(nic.macAddress)")
-                        .font(.system(.caption2, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                    VStack(alignment: .trailing, spacing: 3) {
+                        Text("MAC: \(nic.macAddress)")
+                            .font(.system(.caption2, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                        if nic.linkStatus == .connected {
+                            liveSpeedReadout(bsdName: nic.bsdName)
+                        }
+                    }
                 }
 
                 if snapshot?.pendingRestoreInterfaceIDs.contains(nic.id) == true {
@@ -545,6 +556,27 @@ public struct NetSetMenuBarRootView: View {
         }
     }
 
+    /// Compact live `↑ tx / ↓ rx` readout in tabular monospaced digits for one interface.
+    private func liveSpeedReadout(bsdName: String) -> some View {
+        let rate = controller.trafficSnapshot.perInterface[bsdName] ?? InterfaceTrafficRate()
+        return HStack(spacing: 6) {
+            HStack(spacing: 2) {
+                Image(systemName: "arrow.up")
+                    .font(.system(size: 8, weight: .bold))
+                Text(TrafficSpeedFormatter.formatCompact(rate.txBytesPerSec))
+            }
+            HStack(spacing: 2) {
+                Image(systemName: "arrow.down")
+                    .font(.system(size: 8, weight: .bold))
+                Text(TrafficSpeedFormatter.formatCompact(rate.rxBytesPerSec))
+            }
+        }
+        .font(.system(size: 10, weight: .medium, design: .monospaced))
+        .monospacedDigit()
+        .foregroundStyle(.secondary)
+        .help("实时网速：↑ 上行 / ↓ 下行")
+    }
+
     private func submitQuickIP(for nic: NetworkInterface) {
         guard case .success(let parsed) = quickParsedResult else { return }
         guard !nic.ipv4.addresses.contains(where: { $0.address == parsed.address }) else { return }
@@ -655,6 +687,8 @@ public struct NetSetMenuBarRootView: View {
 
             Spacer()
 
+            menuBarDisplaySettingsMenu
+
             Button {
                 Task { await controller.refresh() }
             } label: {
@@ -671,5 +705,44 @@ public struct NetSetMenuBarRootView: View {
             .font(.caption)
             .foregroundStyle(.secondary)
         }
+    }
+
+    /// 状态栏显示设置：样式（图标 / 图标+实时网速）与网速统计范围。
+    private var menuBarDisplaySettingsMenu: some View {
+        Menu {
+            Section("状态栏样式") {
+                ForEach(MenuBarDisplayStyle.allCases) { style in
+                    Button {
+                        controller.menuBarDisplayStyle = style
+                    } label: {
+                        HStack {
+                            Text(style.displayTitle)
+                            if controller.menuBarDisplayStyle == style {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+            }
+            Section("网速统计范围") {
+                ForEach(TrafficMonitorScope.allCases) { scope in
+                    Button {
+                        controller.trafficMonitorScope = scope
+                    } label: {
+                        HStack {
+                            Text(scope.displayTitle)
+                            if controller.trafficMonitorScope == scope {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+            }
+        } label: {
+            Image(systemName: "slider.horizontal.3")
+                .font(.caption)
+        }
+        .buttonStyle(.borderless)
+        .help("状态栏显示设置")
     }
 }
