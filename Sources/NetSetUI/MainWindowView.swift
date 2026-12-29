@@ -13,6 +13,7 @@ public struct NetSetMainWindowRootView: View {
 
     @State private var selection: SidebarDestination? = .interfaces
     @State private var selectedInterfaceID: String?
+    @State private var dismissedHelperBanner = false
 
     public init(controller: NetSetAppController) {
         self.controller = controller
@@ -75,6 +76,10 @@ public struct NetSetMainWindowRootView: View {
                     .padding(.horizontal, 18)
                     .padding(.top, 12)
                 }
+
+                helperOnboardingBanner
+                    .padding(.horizontal, 18)
+                    .padding(.top, 12)
 
                 detailContent
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -160,6 +165,8 @@ public struct NetSetMainWindowRootView: View {
                 )
             }
 
+            helperStatusMenu
+
             if let snapshot = controller.snapshot {
                 Menu {
                     ForEach(snapshot.locations) { loc in
@@ -241,5 +248,141 @@ public struct NetSetMainWindowRootView: View {
         .menuStyle(.borderlessButton)
         .fixedSize()
         .help("切换数据源模式（真实网卡 / 模拟演示）")
+    }
+
+    // MARK: - 免密后台服务（Helper Daemon）
+
+    /// Helper daemon status, only meaningful in live data-source mode.
+    private var liveHelperStatus: HelperDaemonStatus? {
+        guard controller.snapshot?.dataSourceMode == .live else { return nil }
+        return controller.snapshot?.helperStatus
+    }
+
+    private var showsHelperOnboardingBanner: Bool {
+        guard !dismissedHelperBanner, let status = liveHelperStatus else { return false }
+        switch status {
+        case .notInstalled, .needsUpdate: return true
+        case .running, .unavailable: return false
+        }
+    }
+
+    @ViewBuilder
+    private var helperOnboardingBanner: some View {
+        if showsHelperOnboardingBanner, let status = liveHelperStatus {
+            let isUpdate: Bool = {
+                if case .needsUpdate = status { return true }
+                return false
+            }()
+            let accent: Color = isUpdate ? .blue : .orange
+
+            HStack(spacing: 12) {
+                Image(systemName: isUpdate ? "arrow.triangle.2.circlepath.circle" : "lock.shield.fill")
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(accent)
+                    .frame(width: 38, height: 38)
+                    .background(accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(isUpdate ? "免密后台服务有新版本" : "启用免密后台服务")
+                        .font(.headline)
+                    Text("仅需授权一次管理员密码，后续增删静态 IP、切换设备方案与修改路由全部免密秒生效")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Spacer(minLength: 8)
+
+                Button {
+                    Task { await controller.installPrivilegedHelper() }
+                } label: {
+                    Label(isUpdate ? "一键升级" : "一键启用免密", systemImage: "checkmark.shield.fill")
+                        .font(.callout.weight(.bold))
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .tint(accent)
+
+                Button {
+                    dismissedHelperBanner = true
+                } label: {
+                    Text("暂不提示")
+                        .font(.caption)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(accent.opacity(0.5), lineWidth: 1.4)
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var helperStatusMenu: some View {
+        if let status = liveHelperStatus {
+            Menu {
+                switch status {
+                case .running(let version):
+                    Text("后台服务运行中 (v\(version))")
+                    Divider()
+                    Button(role: .destructive) {
+                        Task { await controller.uninstallPrivilegedHelper() }
+                    } label: {
+                        Label("卸载免密服务", systemImage: "trash")
+                    }
+                case .notInstalled:
+                    Button {
+                        Task { await controller.installPrivilegedHelper() }
+                    } label: {
+                        Label("一键授权启用（仅需一次）", systemImage: "checkmark.shield")
+                    }
+                case .needsUpdate(let installedVersion, let bundledVersion):
+                    Button {
+                        Task { await controller.installPrivilegedHelper() }
+                    } label: {
+                        Label("升级服务 (v\(installedVersion) → v\(bundledVersion))", systemImage: "arrow.triangle.2.circlepath")
+                    }
+                case .unavailable(let reason):
+                    Text(reason)
+                    Divider()
+                    Button {
+                        Task { await controller.installPrivilegedHelper() }
+                    } label: {
+                        Label("重新安装免密服务", systemImage: "arrow.clockwise")
+                    }
+                }
+            } label: {
+                helperStatusMenuLabel(status)
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .help("免密后台服务状态")
+        }
+    }
+
+    private func helperStatusMenuLabel(_ status: HelperDaemonStatus) -> some View {
+        let (icon, accent, title): (String, Color, String) = {
+            switch status {
+            case .running: return ("checkmark.shield.fill", Color.green, "免密模式")
+            case .notInstalled: return ("lock.shield", Color.orange, "启用免密")
+            case .needsUpdate: return ("arrow.triangle.2.circlepath.circle", Color.blue, "升级免密")
+            case .unavailable: return ("exclamationmark.shield.fill", Color.red, "服务异常")
+            }
+        }()
+        return HStack(spacing: 5) {
+            Image(systemName: icon)
+                .font(.system(size: 11, weight: .semibold))
+            Text(title)
+                .font(.caption2.weight(.semibold))
+        }
+        .foregroundStyle(accent)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(accent.opacity(0.12), in: Capsule())
     }
 }

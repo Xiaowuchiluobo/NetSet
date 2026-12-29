@@ -127,6 +127,18 @@ public final class NetSetAppController {
         }
     }
 
+    public func installPrivilegedHelper() async {
+        await perform("免密后台服务已启用，后续操作无需再输密码") {
+            try await service.installPrivilegedHelper()
+        }
+    }
+
+    public func uninstallPrivilegedHelper() async {
+        await perform("已卸载免密后台服务（将回退为单次密码授权）") {
+            try await service.uninstallPrivilegedHelper()
+        }
+    }
+
     public func applyIPv4Configuration(_ config: IPv4Configuration, toInterfaceID: String) async {
         await perform("已更新网卡 IPv4 配置") {
             try await service.applyIPv4Configuration(config, toInterfaceID: toInterfaceID)
