@@ -742,7 +742,8 @@ public struct NetSetMenuBarRootView: View {
             Image(systemName: "slider.horizontal.3")
                 .font(.caption)
         }
-        .buttonStyle(.borderless)
+        .menuStyle(.borderlessButton)
+        .fixedSize()
         .help("状态栏显示设置")
     }
 }

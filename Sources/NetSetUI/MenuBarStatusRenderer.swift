@@ -13,9 +13,11 @@ public enum MenuBarStatusRenderer {
     private static let glyphSize: CGFloat = 16
     private static let glyphTopInset: CGFloat = 3
     private static let iconOnlyCanvasWidth: CGFloat = 20
-    private static let iconAndSpeedCanvasWidth: CGFloat = 74
+    private static let iconAndSpeedLeadingInset: CGFloat = 1
     private static let glyphToTextGap: CGFloat = 4
-    private static let textColumnWidth: CGFloat = 52
+    private static let textColumnWidth: CGFloat = 54
+    private static let iconAndSpeedTrailingInset: CGFloat = 1
+    private static let iconAndSpeedCanvasWidth: CGFloat = iconAndSpeedLeadingInset + glyphSize + glyphToTextGap + textColumnWidth + iconAndSpeedTrailingInset
 
     // MARK: - Rate resolution
 
@@ -98,11 +100,16 @@ public enum MenuBarStatusRenderer {
             textColumn = nil
         case .iconAndSpeed:
             canvasWidth = iconAndSpeedCanvasWidth
-            glyphRect = glyphFrame(canvasWidth: canvasWidth)
+            glyphRect = CGRect(
+                x: iconAndSpeedLeadingInset,
+                y: glyphTopInset,
+                width: glyphSize,
+                height: glyphSize
+            )
             textColumn = CGRect(
                 x: glyphRect.maxX + glyphToTextGap,
                 y: 0,
-                width: textColumnWidth - 1,
+                width: textColumnWidth,
                 height: canvasHeight
             )
         }
@@ -198,21 +205,22 @@ public enum MenuBarStatusRenderer {
     /// fixed-width column so widths stay stable while the values tick.
     private static func drawSpeedColumn(topLine: String, bottomLine: String, in column: CGRect) {
         let font = NSFont.monospacedDigitSystemFont(ofSize: 8.5, weight: .medium)
-        let ascent = ceil(font.ascender)
-        let descent = ceil(abs(font.descender))
-        let lineHeight = ascent + descent
-        let lineGap: CGFloat = 0.5
-        let blockHeight = lineHeight * 2 + lineGap
-        let topBaseline = canvasHeight - (canvasHeight - blockHeight) / 2 - ascent
-        let bottomBaseline = topBaseline - lineHeight - lineGap
-
         let attributes: [NSAttributedString.Key: Any] = [
             .font: font,
             .foregroundColor: NSColor.black
         ]
-        for (text, baseline) in [(topLine, topBaseline), (bottomLine, bottomBaseline)] {
-            let size = (text as NSString).size(withAttributes: attributes)
-            (text as NSString).draw(at: CGPoint(x: column.maxX - ceil(size.width), y: baseline), withAttributes: attributes)
-        }
+        let topSize = (topLine as NSString).size(withAttributes: attributes)
+        let bottomSize = (bottomLine as NSString).size(withAttributes: attributes)
+        let lineHeight = max(topSize.height, bottomSize.height)
+        // Slight overlap absorbs extra vertical leading so two 8.5pt lines sit comfortably inside 22pt.
+        let step = max(8.5, lineHeight - 1.2)
+        let blockHeight = lineHeight + step
+        let bottomY = floor((column.height - blockHeight) / 2)
+        let topY = bottomY + step
+
+        let topX = max(column.minX, column.maxX - ceil(topSize.width))
+        let bottomX = max(column.minX, column.maxX - ceil(bottomSize.width))
+        (topLine as NSString).draw(at: CGPoint(x: topX, y: topY), withAttributes: attributes)
+        (bottomLine as NSString).draw(at: CGPoint(x: bottomX, y: bottomY), withAttributes: attributes)
     }
 }
