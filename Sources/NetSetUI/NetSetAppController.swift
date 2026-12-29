@@ -1,11 +1,10 @@
 import Foundation
-import Observation
+import Combine
 import AppKit
 import NetSetCore
 
 @MainActor
-@Observable
-public final class NetSetAppController {
+public final class NetSetAppController: ObservableObject {
     public let tools: [any NetToolModule]
 
     private let liveService: any NetworkServiceProtocol
@@ -13,10 +12,10 @@ public final class NetSetAppController {
     private let liveWiFiService: (any WiFiServiceProtocol)?
     private let mockWiFiService: (any WiFiServiceProtocol)?
 
-    public var snapshot: NetworkSnapshot?
-    public var isLoading: Bool = false
-    public var errorMessage: String?
-    public var toastMessage: String?
+    @Published public var snapshot: NetworkSnapshot?
+    @Published public var isLoading: Bool = false
+    @Published public var errorMessage: String?
+    @Published public var toastMessage: String?
 
     /// The service backing the currently selected data source mode.
     public var service: any NetworkServiceProtocol {
@@ -34,26 +33,26 @@ public final class NetSetAppController {
         }
     }
 
-    public private(set) var wifiStatus: WiFiStatusSnapshot?
-    public private(set) var scannedWiFiNetworks: [WiFiNetworkSummary] = []
-    public private(set) var isScanningWiFi: Bool = false
-    public private(set) var isJoiningWiFi: Bool = false
-    public var pendingWiFiPasswordSSID: String?
+    @Published public private(set) var wifiStatus: WiFiStatusSnapshot?
+    @Published public private(set) var scannedWiFiNetworks: [WiFiNetworkSummary] = []
+    @Published public private(set) var isScanningWiFi: Bool = false
+    @Published public private(set) var isJoiningWiFi: Bool = false
+    @Published public var pendingWiFiPasswordSSID: String?
 
-    public private(set) var dataSourceMode: DataSourceMode
+    @Published public private(set) var dataSourceMode: DataSourceMode
     public let supportsModeSwitching: Bool
 
     /// True while any write mutation is in flight, so the UI can show a subtle loading spinner.
-    public private(set) var isExecutingPrivilegedAction: Bool = false
+    @Published public private(set) var isExecutingPrivilegedAction: Bool = false
 
     /// Latest live upload/download rates; fed by `trafficStreamProvider` at ~1 Hz.
-    public private(set) var trafficSnapshot: TrafficSnapshot = .zero
+    @Published public private(set) var trafficSnapshot: TrafficSnapshot = .zero
     /// What the menu bar item shows: glyph only, or glyph plus live speed digits.
-    public var menuBarDisplayStyle: MenuBarDisplayStyle = .iconAndSpeed {
+    @Published public var menuBarDisplayStyle: MenuBarDisplayStyle = .iconAndSpeed {
         didSet { UserDefaults.standard.set(menuBarDisplayStyle.rawValue, forKey: Self.menuBarDisplayStyleKey) }
     }
     /// Which interfaces' traffic the menu bar rate reflects.
-    public var trafficMonitorScope: TrafficMonitorScope = .allPhysical {
+    @Published public var trafficMonitorScope: TrafficMonitorScope = .allPhysical {
         didSet { UserDefaults.standard.set(trafficMonitorScope.rawValue, forKey: Self.trafficMonitorScopeKey) }
     }
 
@@ -83,7 +82,7 @@ public final class NetSetAppController {
         self.liveWiFiService = wifiService
         self.mockWiFiService = wifiService
         self.tools = tools
-        self.dataSourceMode = .mock
+        self._dataSourceMode = Published(initialValue: .mock)
         self.supportsModeSwitching = false
         self.trafficStreamProvider = trafficStreamProvider
         configureTrafficMonitoring()
@@ -103,7 +102,7 @@ public final class NetSetAppController {
         self.liveWiFiService = liveWiFiService
         self.mockWiFiService = mockWiFiService
         self.tools = tools
-        self.dataSourceMode = initialMode
+        self._dataSourceMode = Published(initialValue: initialMode)
         self.supportsModeSwitching = true
         self.trafficStreamProvider = trafficStreamProvider
         configureTrafficMonitoring()

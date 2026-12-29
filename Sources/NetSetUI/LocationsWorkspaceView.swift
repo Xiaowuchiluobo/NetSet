@@ -2,7 +2,7 @@ import SwiftUI
 import NetSetCore
 
 struct LocationsWorkspaceView: View {
-    let controller: NetSetAppController
+    @ObservedObject var controller: NetSetAppController
 
     @State private var newLocationName = ""
     @State private var locationToDelete: NetworkLocation?

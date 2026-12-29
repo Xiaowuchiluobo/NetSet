@@ -293,7 +293,7 @@ private struct RouteManagerView: View {
             }
             .padding(20)
         }
-        .onChange(of: context.prefillHost) { _, newValue in
+        .onChange(of: context.prefillHost) { newValue in
             guard let prefill = newValue?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !prefill.isEmpty else {
                 return
@@ -301,7 +301,7 @@ private struct RouteManagerView: View {
             destinationCIDR = prefill
             formValidationError = nil
         }
-        .onChange(of: context.selectedInterfaceID) { _, _ in
+        .onChange(of: context.selectedInterfaceID) { _ in
             if selectedBSDName.isEmpty, let bsd = context.selectedInterface?.bsdName {
                 selectedBSDName = bsd
             }
@@ -341,7 +341,7 @@ private struct RouteManagerView: View {
                     .pickerStyle(.segmented)
                     .labelsHidden()
                     .frame(width: 220)
-                    .onChange(of: useInterfaceDirectly) { _, _ in
+                    .onChange(of: useInterfaceDirectly) { _ in
                         formValidationError = nil
                     }
 
@@ -371,7 +371,7 @@ private struct RouteManagerView: View {
                             .textFieldStyle(.roundedBorder)
                             .font(.system(.callout, design: .monospaced))
                             .onSubmit { submitNewRoute() }
-                            .onChange(of: destinationCIDR) { _, _ in
+                            .onChange(of: destinationCIDR) { _ in
                                 formValidationError = nil
                             }
                     }
@@ -409,7 +409,7 @@ private struct RouteManagerView: View {
                                 .textFieldStyle(.roundedBorder)
                                 .font(.system(.callout, design: .monospaced))
                                 .onSubmit { submitNewRoute() }
-                                .onChange(of: gatewayDraft) { _, _ in
+                                .onChange(of: gatewayDraft) { _ in
                                     formValidationError = nil
                                 }
                         }

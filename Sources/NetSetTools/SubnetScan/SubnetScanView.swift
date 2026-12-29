@@ -286,13 +286,13 @@ private struct SubnetScanView: View {
             applyInitialTargetIfNeeded()
             reconcileSelectedEgress()
         }
-        .onChange(of: context.prefillHost) { _, newValue in
+        .onChange(of: context.prefillHost) { newValue in
             applyPrefillHost(newValue)
         }
-        .onChange(of: context.interfaces) { _, _ in
+        .onChange(of: context.interfaces) { _ in
             reconcileSelectedEgress()
         }
-        .onChange(of: targetInput) { _, _ in
+        .onChange(of: targetInput) { _ in
             submitErrorMessage = nil
         }
         .onDisappear {

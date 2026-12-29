@@ -190,10 +190,10 @@ private struct PortTesterView: View {
             applyPrefillHost(context.prefillHost)
             reconcileSelectedSourceIP()
         }
-        .onChange(of: context.prefillHost) { _, newValue in
+        .onChange(of: context.prefillHost) { newValue in
             applyPrefillHost(newValue)
         }
-        .onChange(of: context.interfaces) { _, _ in
+        .onChange(of: context.interfaces) { _ in
             reconcileSelectedSourceIP()
         }
         .onDisappear {

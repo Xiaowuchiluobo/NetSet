@@ -2,7 +2,7 @@ import SwiftUI
 import NetSetCore
 
 struct InterfacesWorkspaceView: View {
-    let controller: NetSetAppController
+    @ObservedObject var controller: NetSetAppController
     @Binding var selectedInterfaceID: String?
 
     @State private var showVirtualInterfaces = false
@@ -92,7 +92,7 @@ struct InterfacesWorkspaceView: View {
                 if let nic = selectedInterface {
                     interfaceInspectorPane(nic)
                 } else {
-                    ContentUnavailableView("请选择一张网卡", systemImage: "network", description: Text("在左侧卡片列表中选择需要调试或配置的网卡"))
+                    EmptyStateView(title: "请选择一张网卡", systemImage: "network", description: "在左侧卡片列表中选择需要调试或配置的网卡")
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -103,10 +103,10 @@ struct InterfacesWorkspaceView: View {
             }
             syncDrafts(with: selectedInterface)
         }
-        .onChange(of: selectedInterface?.id) { _, _ in
+        .onChange(of: selectedInterface?.id) { _ in
             syncDrafts(with: selectedInterface)
         }
-        .onChange(of: selectedInterface?.ipv4.mode) { _, newValue in
+        .onChange(of: selectedInterface?.ipv4.mode) { newValue in
             if let newValue { selectedMode = newValue }
         }
         .wifiPasswordSheet(controller: controller)
@@ -485,7 +485,7 @@ struct InterfacesWorkspaceView: View {
                     }
                     .pickerStyle(.segmented)
                     .frame(maxWidth: 320)
-                    .onChange(of: selectedMode) { _, newMode in
+                    .onChange(of: selectedMode) { newMode in
                         guard newMode != nic.ipv4.mode else { return }
                         var updated = nic.ipv4
                         updated.mode = newMode

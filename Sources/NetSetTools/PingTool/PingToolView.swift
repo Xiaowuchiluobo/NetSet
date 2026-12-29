@@ -144,7 +144,7 @@ struct PingToolView: View {
             .padding(20)
         }
         .onAppear(perform: applyDefaultsAndPrefill)
-        .onChange(of: context.prefillHost) { _, newValue in
+        .onChange(of: context.prefillHost) { newValue in
             applyPrefill(newValue)
         }
         .onDisappear {
@@ -386,7 +386,7 @@ struct PingToolView: View {
                     RoundedRectangle(cornerRadius: 10)
                         .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
                 )
-                .onChange(of: logEvents.count) { _, count in
+                .onChange(of: logEvents.count) { count in
                     if count > 0 {
                         proxy.scrollTo(count - 1, anchor: .bottom)
                     }

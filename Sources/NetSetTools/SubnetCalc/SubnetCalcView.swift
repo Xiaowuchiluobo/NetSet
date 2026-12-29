@@ -125,14 +125,14 @@ private struct SubnetCalcView: View {
             }
             .padding(20)
         }
-        .onChange(of: context.prefillHost) { _, newValue in
+        .onChange(of: context.prefillHost) { newValue in
             guard let host = newValue?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !host.isEmpty else {
                 return
             }
             applyPrefill(host: host, mask: context.prefillMask)
         }
-        .onChange(of: context.prefillMask) { _, newMask in
+        .onChange(of: context.prefillMask) { newMask in
             guard let mask = newMask?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !mask.isEmpty,
                   let prefix = IPv4Validation.prefixLength(fromMask: mask),
@@ -180,7 +180,7 @@ private struct SubnetCalcView: View {
                             TextField("例如 192.168.1.10/24", text: $ipCIDRText)
                                 .textFieldStyle(.roundedBorder)
                                 .font(.system(.body, design: .monospaced))
-                                .onChange(of: ipCIDRText) { _, newValue in
+                                .onChange(of: ipCIDRText) { newValue in
                                     handleIPCIDRChanged(newValue)
                                 }
                             Text("/\(prefixLength)")
@@ -199,7 +199,7 @@ private struct SubnetCalcView: View {
                         TextField("例如 255.255.255.0", text: $maskText)
                             .textFieldStyle(.roundedBorder)
                             .font(.system(.body, design: .monospaced))
-                            .onChange(of: maskText) { _, newValue in
+                            .onChange(of: maskText) { newValue in
                                 handleMaskChanged(newValue)
                             }
                     }

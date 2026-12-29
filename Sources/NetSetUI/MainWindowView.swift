@@ -9,7 +9,7 @@ private enum SidebarDestination: Hashable {
 }
 
 public struct NetSetMainWindowRootView: View {
-    public let controller: NetSetAppController
+    @ObservedObject public var controller: NetSetAppController
 
     @State private var selection: SidebarDestination? = .interfaces
     @State private var selectedInterfaceID: String?
@@ -17,7 +17,7 @@ public struct NetSetMainWindowRootView: View {
     @State private var toolPrefillHost: String?
 
     public init(controller: NetSetAppController) {
-        self.controller = controller
+        self._controller = ObservedObject(wrappedValue: controller)
     }
 
     private var activeExternalNIC: NetworkInterface? {
@@ -132,7 +132,7 @@ public struct NetSetMainWindowRootView: View {
                     }
                 )
             } else {
-                ContentUnavailableView("未找到工具模块", systemImage: "puzzlepiece.extension")
+                EmptyStateView(title: "未找到工具模块", systemImage: "puzzlepiece.extension")
             }
         }
     }

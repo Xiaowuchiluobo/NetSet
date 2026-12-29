@@ -103,7 +103,7 @@ struct WiFiSignalStrengthIcon: View {
 }
 
 struct WiFiPasswordSheet: View {
-    let controller: NetSetAppController
+    @ObservedObject var controller: NetSetAppController
     let ssid: String
     let onDismiss: () -> Void
 
@@ -217,7 +217,7 @@ struct WiFiPasswordSheet: View {
             controller.clearError()
             isPasswordFocused = true
         }
-        .onChange(of: password) { _, _ in
+        .onChange(of: password) { _ in
             if localError != nil {
                 localError = nil
             }
@@ -245,7 +245,7 @@ struct WiFiPasswordSheet: View {
 
 struct WiFiLocationAuthBanner: View {
     let status: WiFiStatusSnapshot
-    let controller: NetSetAppController
+    @ObservedObject var controller: NetSetAppController
 
     private var isNotDetermined: Bool {
         status.locationAuthorization == .notDetermined
@@ -303,7 +303,7 @@ struct WiFiLocationAuthBanner: View {
 }
 
 struct WiFiDetailAndSwitcherCard: View {
-    let controller: NetSetAppController
+    @ObservedObject var controller: NetSetAppController
 
     private enum NetworkFilter: String, CaseIterable {
         case all = "全部"
@@ -897,7 +897,7 @@ struct WiFiDetailAndSwitcherCard: View {
 }
 
 struct MenuBarWiFiSwitcherPanel: View {
-    let controller: NetSetAppController
+    @ObservedObject var controller: NetSetAppController
     let openMainWindow: () -> Void
 
     @State private var enterpriseNoticeSSID: String?

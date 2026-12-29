@@ -2,7 +2,7 @@ import SwiftUI
 import NetSetCore
 
 struct ProfilesWorkspaceView: View {
-    let controller: NetSetAppController
+    @ObservedObject var controller: NetSetAppController
 
     @State private var searchText = ""
     @State private var selectedCategory = "全部"
@@ -93,7 +93,7 @@ struct ProfilesWorkspaceView: View {
                 }
 
                 if filteredProfiles.isEmpty {
-                    ContentUnavailableView("无匹配设备方案", systemImage: "square.stack.3d.up.slash", description: Text("尝试调整筛选条件，或点击右上角新建方案"))
+                    EmptyStateView(title: "无匹配设备方案", systemImage: "square.stack.3d.up.slash", description: "尝试调整筛选条件，或点击右上角新建方案")
                         .padding(.top, 40)
                 } else {
                     LazyVGrid(

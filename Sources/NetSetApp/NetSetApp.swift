@@ -16,7 +16,7 @@ final class NetSetAppDelegate: NSObject, NSApplicationDelegate {
 struct NetSetApp: App {
     @NSApplicationDelegateAdaptor(NetSetAppDelegate.self) private var appDelegate
     @Environment(\.openWindow) private var openWindow
-    @State private var controller = NetSetAppController(
+    @StateObject private var controller = NetSetAppController(
         liveService: MacOSNetworkService(),
         mockService: MockNetworkService(),
         initialMode: .live,

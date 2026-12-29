@@ -4,7 +4,7 @@ import PackageDescription
 let package = Package(
     name: "NetSet",
     platforms: [
-        .macOS(.v14)
+        .macOS(.v13)
     ],
     products: [
         .library(name: "NetSetCore", targets: ["NetSetCore"]),

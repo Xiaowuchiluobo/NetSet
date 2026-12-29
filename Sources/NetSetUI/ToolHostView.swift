@@ -2,7 +2,7 @@ import SwiftUI
 import NetSetCore
 
 struct ToolHostView: View {
-    let controller: NetSetAppController
+    @ObservedObject var controller: NetSetAppController
     let tool: any NetToolModule
     @Binding var selectedInterfaceID: String?
     var prefillHost: String? = nil

@@ -3,7 +3,7 @@ import AppKit
 import NetSetCore
 
 public struct NetSetMenuBarRootView: View {
-    public let controller: NetSetAppController
+    @ObservedObject public var controller: NetSetAppController
     public let openMainWindow: () -> Void
 
     @State private var quickIP = ""
@@ -13,7 +13,7 @@ public struct NetSetMenuBarRootView: View {
     @FocusState private var quickIPFocused: Bool
 
     public init(controller: NetSetAppController, openMainWindow: @escaping () -> Void) {
-        self.controller = controller
+        self._controller = ObservedObject(wrappedValue: controller)
         self.openMainWindow = openMainWindow
     }
 
