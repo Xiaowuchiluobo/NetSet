@@ -121,7 +121,7 @@ final class WriterAndStoreTests: XCTestCase {
 
     func testRemoveAliasIPNeverAborts() throws {
         let commands = try PrivilegedCommandBuilder.buildCommands(for: .removeAliasIP(bsdName: "en7", ip: "10.10.10.5"))
-        XCTAssertEqual(commands, ["/sbin/ifconfig en7 -alias 10.10.10.5 2>/dev/null || true"])
+        XCTAssertEqual(commands, ["{ /sbin/ifconfig en7 -alias 10.10.10.5 2>/dev/null || true; }"])
     }
 
     func testSetInterfaceEnabledOnAndOff() throws {
@@ -160,15 +160,17 @@ final class WriterAndStoreTests: XCTestCase {
 
     func testDeleteRouteMirrorsAddRouteAndNeverAborts() throws {
         let viaGateway = try PrivilegedCommandBuilder.buildCommands(for: .deleteRoute(destinationCIDR: "10.20.0.0/16", gateway: "10.10.1.1", interfaceName: nil))
-        XCTAssertEqual(viaGateway, ["/sbin/route -n delete -net 10.20.0.0/16 10.10.1.1 2>/dev/null || true"])
+        XCTAssertEqual(viaGateway, ["{ /sbin/route -n delete -net 10.20.0.0/16 10.10.1.1 2>/dev/null || true; }"])
 
         let viaInterface = try PrivilegedCommandBuilder.buildCommands(for: .deleteRoute(destinationCIDR: "172.16.8.0/24", gateway: nil, interfaceName: "en7"))
-        XCTAssertEqual(viaInterface, ["/sbin/route -n delete -net 172.16.8.0/24 -interface en7 2>/dev/null || true"])
+        XCTAssertEqual(viaInterface, ["{ /sbin/route -n delete -net 172.16.8.0/24 -interface en7 2>/dev/null || true; }"])
     }
 
     func testBuildReorderServicesCommand() throws {
         let command = try PrivilegedCommandBuilder.buildReorderServicesCommand(serviceNames: ["Wi-Fi", "USB LAN", "雷雳", "办公's"])
         XCTAssertEqual(command, "/usr/sbin/networksetup -ordernetworkservices 'Wi-Fi' 'USB LAN' '雷雳' '办公'\\''s'")
+        let viaOperation = try PrivilegedCommandBuilder.buildCommands(for: .reorderServices(serviceNames: ["Wi-Fi", "AX88179A"]))
+        XCTAssertEqual(viaOperation, ["/usr/sbin/networksetup -ordernetworkservices 'Wi-Fi' 'AX88179A'"])
         assertThrowsNetworkError("空列表应抛错") {
             try PrivilegedCommandBuilder.buildReorderServicesCommand(serviceNames: [])
         }

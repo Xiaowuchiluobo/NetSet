@@ -102,7 +102,7 @@ public enum PrivilegedCommandBuilder: Sendable {
             try validateBSDName(bsdName)
             let cleanIP = trimmed(ip)
             try validateIPv4(cleanIP, label: "IP")
-            return ["/sbin/ifconfig \(bsdName) -alias \(cleanIP) 2>/dev/null || true"]
+            return ["{ /sbin/ifconfig \(bsdName) -alias \(cleanIP) 2>/dev/null || true; }"]
 
         case .setInterfaceEnabled(let bsdName, let serviceName, let enabled):
             try validateBSDName(bsdName)
@@ -127,7 +127,10 @@ public enum PrivilegedCommandBuilder: Sendable {
 
         case .deleteRoute(let destinationCIDR, let gateway, let interfaceName):
             let arguments = try routeTargetArguments(destinationCIDR: destinationCIDR, gateway: gateway, interfaceName: interfaceName)
-            return ["/sbin/route -n delete -net \(arguments) 2>/dev/null || true"]
+            return ["{ /sbin/route -n delete -net \(arguments) 2>/dev/null || true; }"]
+
+        case .reorderServices(let serviceNames):
+            return [try buildReorderServicesCommand(serviceNames: serviceNames)]
         }
     }
 

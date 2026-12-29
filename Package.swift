@@ -36,7 +36,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "NetSetApp",
-            dependencies: ["NetSetCore", "NetSetMock", "NetSetTools", "NetSetUI"]
+            dependencies: ["NetSetCore", "NetSetEngine", "NetSetMock", "NetSetTools", "NetSetUI"]
         ),
         .testTarget(
             name: "NetSetCoreTests",
