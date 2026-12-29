@@ -8,6 +8,7 @@ let package = Package(
     ],
     products: [
         .library(name: "NetSetCore", targets: ["NetSetCore"]),
+        .library(name: "NetSetEngine", targets: ["NetSetEngine"]),
         .library(name: "NetSetMock", targets: ["NetSetMock"]),
         .library(name: "NetSetTools", targets: ["NetSetTools"]),
         .library(name: "NetSetUI", targets: ["NetSetUI"]),
@@ -16,6 +17,10 @@ let package = Package(
     targets: [
         .target(
             name: "NetSetCore"
+        ),
+        .target(
+            name: "NetSetEngine",
+            dependencies: ["NetSetCore"]
         ),
         .target(
             name: "NetSetMock",
@@ -36,6 +41,10 @@ let package = Package(
         .testTarget(
             name: "NetSetCoreTests",
             dependencies: ["NetSetCore", "NetSetMock"]
+        ),
+        .testTarget(
+            name: "NetSetEngineTests",
+            dependencies: ["NetSetCore", "NetSetEngine"]
         )
     ]
 )
