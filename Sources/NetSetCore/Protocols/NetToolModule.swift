@@ -19,27 +19,45 @@ public enum ToolCategory: String, CaseIterable, Hashable, Codable, Sendable, Ide
 public struct ToolLaunchContext: Sendable {
     public var interfaces: [NetworkInterface]
     public var routes: [RouteEntry]
+    public var profiles: [DeviceProfile]
     public var selectedInterfaceID: String?
     public var prefillHost: String?
     public var prefillMask: String?
     public var onApplyIPToInterface: (@MainActor @Sendable (String, IPv4AddressEntry) -> Void)?
+    public var onAddRoute: (@MainActor @Sendable (ProfileRouteRule, String?) -> Void)?
+    public var onDeleteRoute: (@MainActor @Sendable (String) -> Void)?
+    public var onRefreshRoutes: (@MainActor @Sendable () -> Void)?
+    public var onSaveRouteToProfile: (@MainActor @Sendable (UUID, ProfileRouteRule) -> Void)?
+    public var onCopyText: (@MainActor @Sendable (String, String?) -> Void)?
     public var onOpenTool: (@MainActor @Sendable (String, String?) -> Void)?
 
     public init(
         interfaces: [NetworkInterface],
         routes: [RouteEntry],
+        profiles: [DeviceProfile] = [],
         selectedInterfaceID: String? = nil,
         prefillHost: String? = nil,
         prefillMask: String? = nil,
         onApplyIPToInterface: (@MainActor @Sendable (String, IPv4AddressEntry) -> Void)? = nil,
+        onAddRoute: (@MainActor @Sendable (ProfileRouteRule, String?) -> Void)? = nil,
+        onDeleteRoute: (@MainActor @Sendable (String) -> Void)? = nil,
+        onRefreshRoutes: (@MainActor @Sendable () -> Void)? = nil,
+        onSaveRouteToProfile: (@MainActor @Sendable (UUID, ProfileRouteRule) -> Void)? = nil,
+        onCopyText: (@MainActor @Sendable (String, String?) -> Void)? = nil,
         onOpenTool: (@MainActor @Sendable (String, String?) -> Void)? = nil
     ) {
         self.interfaces = interfaces
         self.routes = routes
+        self.profiles = profiles
         self.selectedInterfaceID = selectedInterfaceID
         self.prefillHost = prefillHost
         self.prefillMask = prefillMask
         self.onApplyIPToInterface = onApplyIPToInterface
+        self.onAddRoute = onAddRoute
+        self.onDeleteRoute = onDeleteRoute
+        self.onRefreshRoutes = onRefreshRoutes
+        self.onSaveRouteToProfile = onSaveRouteToProfile
+        self.onCopyText = onCopyText
         self.onOpenTool = onOpenTool
     }
 

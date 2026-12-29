@@ -50,6 +50,10 @@ let package = Package(
         .testTarget(
             name: "NetSetEngineTests",
             dependencies: ["NetSetCore", "NetSetEngine"]
+        ),
+        .testTarget(
+            name: "NetSetToolsTests",
+            dependencies: ["NetSetCore", "NetSetTools"]
         )
     ]
 )
