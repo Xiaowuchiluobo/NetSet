@@ -94,6 +94,7 @@ public struct NetSetMainWindowRootView: View {
             }
         }
         .task {
+            controller.startObservingChanges()
             if controller.snapshot == nil {
                 await controller.refresh()
             }
@@ -139,13 +140,27 @@ public struct NetSetMainWindowRootView: View {
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
         ToolbarItemGroup(placement: .automatic) {
-            if let snapshot = controller.snapshot {
+            if controller.isExecutingPrivilegedAction {
+                HStack(spacing: 5) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("授权/生效中…")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            if controller.supportsModeSwitching {
+                dataSourceModeMenu
+            } else if let snapshot = controller.snapshot {
                 StatusPill(
                     text: snapshot.dataSourceMode == .mock ? "模拟模式 (Mock)" : "真实系统模式",
                     color: snapshot.dataSourceMode == .mock ? .orange : .green,
                     showDot: true
                 )
+            }
 
+            if let snapshot = controller.snapshot {
                 Menu {
                     ForEach(snapshot.locations) { loc in
                         Button {
@@ -165,7 +180,7 @@ public struct NetSetMainWindowRootView: View {
                 .help("快速切换 macOS 系统位置")
             }
 
-            if let extNIC = activeExternalNIC {
+            if controller.snapshot?.dataSourceMode == .mock, let extNIC = activeExternalNIC {
                 Button {
                     Task { await controller.simulateExternalNICPlugToggle(interfaceID: extNIC.id) }
                 } label: {
@@ -181,5 +196,50 @@ public struct NetSetMainWindowRootView: View {
             }
             .help("刷新网络快照")
         }
+    }
+
+    private var dataSourceModeMenu: some View {
+        Menu {
+            Button {
+                Task { await controller.switchDataSourceMode(to: .live) }
+            } label: {
+                HStack {
+                    Text("真实网卡 (Live)")
+                    if controller.dataSourceMode == .live {
+                        Image(systemName: "checkmark")
+                    }
+                }
+            }
+            Button {
+                Task { await controller.switchDataSourceMode(to: .mock) }
+            } label: {
+                HStack {
+                    Text("模拟演示 (Mock)")
+                    if controller.dataSourceMode == .mock {
+                        Image(systemName: "checkmark")
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Circle()
+                    .fill(controller.dataSourceMode == .mock ? Color.orange : Color.green)
+                    .frame(width: 6, height: 6)
+                Text(controller.dataSourceMode == .mock ? "模拟演示" : "真实网卡")
+                    .font(.caption2.weight(.semibold))
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 8, weight: .bold))
+            }
+            .foregroundStyle(controller.dataSourceMode == .mock ? Color.orange : Color.green)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(
+                (controller.dataSourceMode == .mock ? Color.orange : Color.green).opacity(0.12),
+                in: Capsule()
+            )
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help("切换数据源模式（真实网卡 / 模拟演示）")
     }
 }

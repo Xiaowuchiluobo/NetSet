@@ -16,7 +16,10 @@ struct NetSetApp: App {
     @NSApplicationDelegateAdaptor(NetSetAppDelegate.self) private var appDelegate
     @Environment(\.openWindow) private var openWindow
     @State private var controller = NetSetAppController(
-        service: MockNetworkService(),
+        // WAVE2_INTEGRATION: replace liveService with MacOSNetworkService() and initialMode: .live
+        liveService: MockNetworkService(),
+        mockService: MockNetworkService(),
+        initialMode: .mock,
         tools: NetSetToolRegistry.defaultModules
     )
 

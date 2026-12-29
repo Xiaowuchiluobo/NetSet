@@ -245,16 +245,26 @@ struct InterfacesWorkspaceView: View {
                 }
 
                 if nic.isExternalDebugCandidate {
-                    HStack {
-                        Spacer()
-                        Button {
-                            Task { await controller.simulateExternalNICPlugToggle(interfaceID: nic.id) }
-                        } label: {
-                            Label(nic.linkStatus == .connected ? "模拟拔出" : "模拟重插", systemImage: nic.linkStatus == .connected ? "eject" : "cable.connector")
-                                .font(.caption2.weight(.medium))
+                    HStack(spacing: 8) {
+                        if controller.snapshot?.pendingRestoreInterfaceIDs.contains(nic.id) == true {
+                            Text("待恢复")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(.orange)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.orange.opacity(0.14), in: Capsule())
                         }
-                        .buttonStyle(.bordered)
-                        .controlSize(.mini)
+                        Spacer()
+                        if controller.snapshot?.dataSourceMode == .mock {
+                            Button {
+                                Task { await controller.simulateExternalNICPlugToggle(interfaceID: nic.id) }
+                            } label: {
+                                Label(nic.linkStatus == .connected ? "模拟拔出" : "模拟重插", systemImage: nic.linkStatus == .connected ? "eject" : "cable.connector")
+                                    .font(.caption2.weight(.medium))
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                        }
                     }
                 }
             }
@@ -275,12 +285,54 @@ struct InterfacesWorkspaceView: View {
     private func interfaceInspectorPane(_ nic: NetworkInterface) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                if controller.snapshot?.pendingRestoreInterfaceIDs.contains(nic.id) == true {
+                    pendingRestoreWarningCard(nic)
+                }
                 basicInfoCard(nic)
                 ipv4MultiAddressCard(nic)
                 gatewayAndDNSCard(nic)
             }
             .padding(20)
         }
+    }
+
+    private func pendingRestoreWarningCard(_ nic: NetworkInterface) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.title3)
+                    .foregroundStyle(.orange)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("检测到方案 IP / 路由缺失，等待恢复")
+                        .font(.headline)
+                        .foregroundStyle(.orange)
+                    Text("该外接网卡当前生效的 IP 与路由与其绑定方案不一致（常见于 USB 网卡重新插拔或系统睡眠唤醒后），可一键恢复方案内的全部静态 IP 与关联路由。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            HStack {
+                Spacer()
+                Button {
+                    Task { await controller.restoreActiveProfile(onInterfaceID: nic.id) }
+                } label: {
+                    Label("一键恢复方案 IP", systemImage: "arrow.uturn.backward.circle.fill")
+                        .font(.callout.weight(.bold))
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .tint(.orange)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Color.orange.opacity(0.55), lineWidth: 1.4)
+        )
     }
 
     private func basicInfoCard(_ nic: NetworkInterface) -> some View {
@@ -339,6 +391,20 @@ struct InterfacesWorkspaceView: View {
 
                     Spacer()
 
+                    if nic.isExternalDebugCandidate, controller.snapshot?.dataSourceMode == .live {
+                        Toggle(isOn: Binding(
+                            get: { controller.snapshot?.autoRestoreOnReplug ?? true },
+                            set: { newValue in
+                                Task { await controller.setAutoRestoreOnReplug(newValue) }
+                            }
+                        )) {
+                            Text("重插自动恢复")
+                                .font(.caption.weight(.medium))
+                        }
+                        .toggleStyle(.switch)
+                        .help("网卡重新插入或唤醒后，自动恢复绑定方案的静态 IP 与关联路由")
+                    }
+
                     if nic.isExternalDebugCandidate {
                         Button {
                             Task { await controller.resetInterfaceToDHCP(interfaceID: nic.id) }
@@ -352,6 +418,9 @@ struct InterfacesWorkspaceView: View {
 
                 HStack(spacing: 10) {
                     infoChip(title: "BSD 名", value: nic.bsdName)
+                    if let svc = nic.serviceName, !svc.isEmpty, svc != nic.hardwarePortName {
+                        infoChip(title: "服务名", value: svc)
+                    }
                     infoChip(title: "MAC 地址", value: nic.macAddress)
                     infoChip(title: "速率", value: nic.linkSpeed ?? "—")
                     infoChip(title: "MTU", value: "\(nic.mtu)")

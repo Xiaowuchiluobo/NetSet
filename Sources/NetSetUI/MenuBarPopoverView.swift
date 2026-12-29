@@ -104,6 +104,7 @@ public struct NetSetMenuBarRootView: View {
         }
         .animation(.spring(response: 0.28, dampingFraction: 0.85), value: controller.toastMessage)
         .task {
+            controller.startObservingChanges()
             if controller.snapshot == nil {
                 await controller.refresh()
             }
@@ -122,9 +123,17 @@ public struct NetSetMenuBarRootView: View {
                         in: RoundedRectangle(cornerRadius: 7, style: .continuous)
                     )
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("NetSet")
-                        .font(.subheadline.weight(.bold))
-                    if let mode = snapshot?.dataSourceMode {
+                    HStack(spacing: 5) {
+                        Text("NetSet")
+                            .font(.subheadline.weight(.bold))
+                        if controller.isExecutingPrivilegedAction {
+                            ProgressView()
+                                .controlSize(.mini)
+                        }
+                    }
+                    if controller.supportsModeSwitching {
+                        modeSwitcherMenu
+                    } else if let mode = snapshot?.dataSourceMode {
                         Text(mode == .mock ? "Mock 演示模式" : "实时系统模式")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
@@ -168,6 +177,48 @@ public struct NetSetMenuBarRootView: View {
                 .fixedSize()
             }
         }
+    }
+
+    private var modeSwitcherMenu: some View {
+        Menu {
+            Button {
+                Task { await controller.switchDataSourceMode(to: .live) }
+            } label: {
+                HStack {
+                    Circle().fill(Color.green).frame(width: 5, height: 5)
+                    Text("真实网卡")
+                    if controller.dataSourceMode == .live {
+                        Image(systemName: "checkmark")
+                    }
+                }
+            }
+            Button {
+                Task { await controller.switchDataSourceMode(to: .mock) }
+            } label: {
+                HStack {
+                    Circle().fill(Color.orange).frame(width: 5, height: 5)
+                    Text("Mock 演示")
+                    if controller.dataSourceMode == .mock {
+                        Image(systemName: "checkmark")
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Circle()
+                    .fill(controller.dataSourceMode == .mock ? Color.orange : Color.green)
+                    .frame(width: 5, height: 5)
+                Text(controller.dataSourceMode == .mock ? "Mock 演示" : "真实网卡")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 7, weight: .bold))
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help("切换数据源模式（真实网卡 / 模拟演示）")
     }
 
     private var dualStatusStrip: some View {
@@ -253,6 +304,10 @@ public struct NetSetMenuBarRootView: View {
                         .foregroundStyle(.secondary)
                 }
 
+                if snapshot?.pendingRestoreInterfaceIDs.contains(nic.id) == true {
+                    pendingRestoreBanner(for: nic)
+                }
+
                 quickAddBar(for: nic)
 
                 if nic.ipv4.addresses.isEmpty {
@@ -319,6 +374,39 @@ public struct NetSetMenuBarRootView: View {
                 }
             }
         }
+    }
+
+    private func pendingRestoreBanner(for nic: NetworkInterface) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.callout)
+                .foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("检测到方案 IP 或路由缺失")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.orange)
+                Text("该网卡当前 IP / 路由与绑定方案不一致")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            Button {
+                Task { await controller.restoreActiveProfile(onInterfaceID: nic.id) }
+            } label: {
+                Label("一键恢复", systemImage: "arrow.uturn.backward.circle.fill")
+                    .font(.caption2.weight(.bold))
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .tint(.orange)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.orange.opacity(0.5), lineWidth: 1.2)
+        )
     }
 
     private func quickAddBar(for nic: NetworkInterface) -> some View {
