@@ -20,6 +20,7 @@ public enum PrivilegedOperation: Hashable, Codable, Sendable {
     case addAliasIP(bsdName: String, ip: String, mask: String)
     case removeAliasIP(bsdName: String, ip: String)
     case setInterfaceEnabled(bsdName: String, serviceName: String, enabled: Bool)
+    case reorderServices(serviceNames: [String])
     case switchLocation(name: String)
     case createLocation(name: String)
     case deleteLocation(name: String)

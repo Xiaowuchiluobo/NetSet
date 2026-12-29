@@ -59,6 +59,7 @@ public struct NetworkInterface: Identifiable, Hashable, Codable, Sendable {
     public var isEnabled: Bool
     public var ipv4: IPv4Configuration
     public var activeProfileID: UUID?
+    public var serviceName: String?
 
     public init(
         id: String,
@@ -73,7 +74,8 @@ public struct NetworkInterface: Identifiable, Hashable, Codable, Sendable {
         serviceOrder: Int = 1,
         isEnabled: Bool = true,
         ipv4: IPv4Configuration = IPv4Configuration(),
-        activeProfileID: UUID? = nil
+        activeProfileID: UUID? = nil,
+        serviceName: String? = nil
     ) {
         self.id = id
         self.bsdName = bsdName
@@ -88,6 +90,7 @@ public struct NetworkInterface: Identifiable, Hashable, Codable, Sendable {
         self.isEnabled = isEnabled
         self.ipv4 = ipv4
         self.activeProfileID = activeProfileID
+        self.serviceName = serviceName
     }
 
     public var displayName: String {

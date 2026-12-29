@@ -61,6 +61,8 @@ public struct NetworkSnapshot: Sendable, Equatable {
     public var activeLocationID: String?
     public var dataSourceMode: DataSourceMode
     public var lastUpdatedAt: Date
+    public var pendingRestoreInterfaceIDs: Set<String>
+    public var autoRestoreOnReplug: Bool
 
     public init(
         interfaces: [NetworkInterface],
@@ -69,7 +71,9 @@ public struct NetworkSnapshot: Sendable, Equatable {
         routes: [RouteEntry],
         activeLocationID: String?,
         dataSourceMode: DataSourceMode,
-        lastUpdatedAt: Date = Date()
+        lastUpdatedAt: Date = Date(),
+        pendingRestoreInterfaceIDs: Set<String> = [],
+        autoRestoreOnReplug: Bool = true
     ) {
         self.interfaces = interfaces
         self.locations = locations
@@ -78,6 +82,8 @@ public struct NetworkSnapshot: Sendable, Equatable {
         self.activeLocationID = activeLocationID
         self.dataSourceMode = dataSourceMode
         self.lastUpdatedAt = lastUpdatedAt
+        self.pendingRestoreInterfaceIDs = pendingRestoreInterfaceIDs
+        self.autoRestoreOnReplug = autoRestoreOnReplug
     }
 
     public var activeLocation: NetworkLocation? {
@@ -113,4 +119,23 @@ public protocol NetworkServiceProtocol: Sendable {
     func addRoute(_ rule: ProfileRouteRule, interfaceName: String?) async throws -> NetworkSnapshot
     func deleteRoute(id routeID: String) async throws -> NetworkSnapshot
     func simulateExternalNICPlugToggle(interfaceID: String) async throws -> NetworkSnapshot
+    func observeChanges() -> AsyncStream<Void>
+    func restoreActiveProfile(onInterfaceID: String) async throws -> NetworkSnapshot
+    func setAutoRestoreOnReplug(_ enabled: Bool) async throws -> NetworkSnapshot
+}
+
+public extension NetworkServiceProtocol {
+    func observeChanges() -> AsyncStream<Void> {
+        AsyncStream { continuation in
+            continuation.finish()
+        }
+    }
+
+    func restoreActiveProfile(onInterfaceID: String) async throws -> NetworkSnapshot {
+        try await fetchSnapshot()
+    }
+
+    func setAutoRestoreOnReplug(_ enabled: Bool) async throws -> NetworkSnapshot {
+        try await fetchSnapshot()
+    }
 }
