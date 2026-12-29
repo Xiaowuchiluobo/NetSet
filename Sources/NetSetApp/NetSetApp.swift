@@ -21,7 +21,9 @@ struct NetSetApp: App {
         mockService: MockNetworkService(),
         initialMode: .live,
         tools: NetSetToolRegistry.defaultModules,
-        trafficStreamProvider: { NetworkTrafficMonitor().snapshots(interval: .seconds(1)) }
+        trafficStreamProvider: { NetworkTrafficMonitor().snapshots(interval: .seconds(1)) },
+        liveWiFiService: MacOSWiFiService(),
+        mockWiFiService: MockWiFiService()
     )
 
     var body: some Scene {

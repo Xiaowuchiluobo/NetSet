@@ -55,6 +55,10 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" <<EOF
     <string>14.0</string>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSLocationUsageDescription</key>
+    <string>NetSet 需要定位服务权限以在 macOS 上读取当前已连接及附近的 Wi-Fi 名称（SSID）与 BSSID。</string>
+    <key>NSLocationWhenInUseUsageDescription</key>
+    <string>NetSet 需要定位服务权限以在 macOS 上读取当前已连接及附近的 Wi-Fi 名称（SSID）与 BSSID。</string>
 </dict>
 </plist>
 EOF
