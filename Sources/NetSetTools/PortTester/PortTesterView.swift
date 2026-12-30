@@ -5,7 +5,7 @@ import SwiftUI
 public struct LivePortTesterToolModule: NetToolModule {
     public let id = "port-tester"
     public let title = "端口测试"
-    public let subtitle = "单端口、多端口及端口范围并发 TCP 探测，支持绑定指定源 IP / 出口网卡"
+    public let subtitle = "并发端口扫描与连续 TCPing 探测，支持绑定源 IP 与实时时延监控"
     public let systemImage = "bolt.horizontal.circle"
     public let category: ToolCategory = .diagnostics
     public let phaseNote = "已就绪"
@@ -25,11 +25,63 @@ private struct SourceIPOption: Identifiable, Hashable {
     let isFromSelectedInterface: Bool
 }
 
+private enum PortTesterMode: String, CaseIterable, Identifiable {
+    case scan
+    case tcpPing
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .scan: return "端口扫描"
+        case .tcpPing: return "连续 TCPing"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .scan: return "bolt.horizontal.circle"
+        case .tcpPing: return "waveform.path.ecg.rectangle"
+        }
+    }
+}
+
+private struct TCPingPortPreset: Identifiable, Hashable {
+    var id: UInt16 { port }
+    let port: UInt16
+    let label: String
+}
+
 private struct PortTesterView: View {
     let context: ToolLaunchContext
 
     private static let timeoutOptions: [Int] = [500, 1000, 2000, 3000]
+    private static let tcpPingIntervalOptions: [(ms: Int, label: String)] = [
+        (500, "0.5s"),
+        (1000, "1s"),
+        (2000, "2s"),
+        (5000, "5s")
+    ]
+    private static let tcpPingCountOptions: [(count: Int, label: String)] = [
+        (0, "持续"),
+        (4, "4 次"),
+        (10, "10 次"),
+        (20, "20 次"),
+        (50, "50 次")
+    ]
+    private static let tcpPingPresets: [TCPingPortPreset] = [
+        TCPingPortPreset(port: 22, label: "22 SSH"),
+        TCPingPortPreset(port: 80, label: "80 HTTP"),
+        TCPingPortPreset(port: 443, label: "443 HTTPS"),
+        TCPingPortPreset(port: 3389, label: "3389 RDP"),
+        TCPingPortPreset(port: 502, label: "502 Modbus"),
+        TCPingPortPreset(port: 8080, label: "8080"),
+        TCPingPortPreset(port: 23, label: "23 Telnet")
+    ]
+    private static let maxTCPingChartSamples = 60
+    private static let maxTCPingLogEvents = 500
 
+    @State private var mode: PortTesterMode = .scan
     @State private var hostInput = ""
     @State private var portsInput = "22,80,443,8000-8010"
     @State private var selectedSourceIP = ""
@@ -44,6 +96,21 @@ private struct PortTesterView: View {
 
     @State private var totalPortsCount = 0
     @State private var resultsByPort: [UInt16: PortScanResult] = [:]
+
+    // Continuous TCPing state
+    @State private var tcpPingPortInput = "80"
+    @State private var tcpPingIntervalMs = 1000
+    @State private var tcpPingMaxCount = 0
+    @State private var isTCPinging = false
+    @State private var tcpPingRunID: UUID?
+    @State private var tcpPingTask: Task<Void, Never>?
+    @State private var tcpPingEvents: [TCPingEvent] = []
+    @State private var tcpPingChartSamples: [TCPingEvent] = []
+    @State private var tcpPingStats = TCPingStats()
+    @State private var activeTCPingHost = ""
+    @State private var activeTCPingPort: UInt16 = 80
+    @State private var activeTCPingSourceIP = ""
+
     @State private var errorMessage: String?
     @State private var localToastMessage: String?
     @State private var toastClearTask: Task<Void, Never>?
@@ -155,14 +222,28 @@ private struct PortTesterView: View {
         ZStack(alignment: .bottom) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    inputCard
+                    modeSwitcherBar
 
-                    if let errorMessage {
-                        errorBanner(errorMessage)
+                    if mode == .scan {
+                        inputCard
+
+                        if let errorMessage {
+                            errorBanner(errorMessage)
+                        }
+
+                        summaryCard
+                        resultsCard
+                    } else {
+                        tcpPingControlCard
+
+                        if let errorMessage {
+                            errorBanner(errorMessage)
+                        }
+
+                        tcpPingStatCards
+                        tcpPingChartCard
+                        tcpPingLogCard
                     }
-
-                    summaryCard
-                    resultsCard
                 }
                 .padding(20)
             }
@@ -198,8 +279,29 @@ private struct PortTesterView: View {
         }
         .onDisappear {
             stopScan()
+            stopTCPing()
             toastClearTask?.cancel()
             toastClearTask = nil
+        }
+    }
+
+    private var modeSwitcherBar: some View {
+        HStack(spacing: 10) {
+            Picker("模式", selection: $mode) {
+                ForEach(PortTesterMode.allCases) { item in
+                    Label(item.title, systemImage: item.systemImage).tag(item)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 260)
+
+            Text(mode == .scan ? "批量并发探测开放端口，点击行内「TCPing」可转入持续监测" : "按固定间隔持续发起 TCP 三次握手，观测端口连通性与时延波动")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+
+            Spacer(minLength: 0)
         }
     }
 
@@ -435,8 +537,8 @@ private struct PortTesterView: View {
                 .frame(width: 84, alignment: .leading)
             Text("RTT / 详情")
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Text("复制")
-                .frame(width: 56, alignment: .trailing)
+            Text("操作")
+                .frame(width: 112, alignment: .trailing)
         }
         .font(.caption.weight(.semibold))
         .foregroundStyle(.secondary)
@@ -449,36 +551,429 @@ private struct PortTesterView: View {
         let hostForCopy = activeTargetHost.isEmpty ? trimmedHost : activeTargetHost
         let copyPayload = "\(hostForCopy):\(result.port)"
 
-        return Button {
-            copyText(copyPayload, label: copyPayload)
-        } label: {
-            HStack(spacing: 12) {
-                Text("\(result.port)")
-                    .font(.system(.body, design: .monospaced).weight(.semibold))
-                    .frame(width: 72, alignment: .leading)
+        return HStack(spacing: 12) {
+            Button {
+                copyText(copyPayload, label: copyPayload)
+            } label: {
+                HStack(spacing: 12) {
+                    Text("\(result.port)")
+                        .font(.system(.body, design: .monospaced).weight(.semibold))
+                        .frame(width: 72, alignment: .leading)
 
-                Text(result.serviceName)
-                    .font(.system(.callout, design: .monospaced))
-                    .foregroundStyle(result.serviceName == "—" ? .secondary : .primary)
-                    .frame(width: 112, alignment: .leading)
+                    Text(result.serviceName)
+                        .font(.system(.callout, design: .monospaced))
+                        .foregroundStyle(result.serviceName == "—" ? .secondary : .primary)
+                        .frame(width: 112, alignment: .leading)
 
-                statePill(for: result.state)
-                    .frame(width: 84, alignment: .leading)
+                    statePill(for: result.state)
+                        .frame(width: 84, alignment: .leading)
 
-                stateDetailText(for: result.state)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                Image(systemName: "doc.on.doc")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .frame(width: 56, alignment: .trailing)
+                    stateDetailText(for: result.state)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .help("点击复制 \(copyPayload)")
+
+            HStack(spacing: 6) {
+                Button {
+                    launchTCPing(host: hostForCopy, port: result.port)
+                } label: {
+                    Text("TCPing")
+                        .font(.caption2.weight(.semibold))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+                .fixedSize()
+                .help("对 \(hostForCopy):\(result.port) 发起连续 TCPing 监测")
+
+                Button {
+                    copyText(copyPayload, label: copyPayload)
+                } label: {
+                    Image(systemName: "doc.on.doc")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("复制 \(copyPayload)")
+            }
+            .frame(width: 112, alignment: .trailing)
         }
-        .buttonStyle(.plain)
-        .help("点击复制 \(copyPayload)")
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+    }
+
+    // MARK: - Continuous TCPing UI
+
+    private var tcpPingControlCard: some View {
+        cardContainer {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .bottom, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("目标主机")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        TextField("例如 192.168.1.1 或 device.local", text: $hostInput)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(.body, design: .monospaced))
+                            .onSubmit {
+                                startTCPing()
+                            }
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("目标端口")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        TextField("80", text: $tcpPingPortInput)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(.body, design: .monospaced))
+                            .frame(width: 100)
+                            .onSubmit {
+                                startTCPing()
+                            }
+                    }
+
+                    if isTCPinging {
+                        Button(role: .destructive) {
+                            stopTCPing()
+                        } label: {
+                            Label("停止", systemImage: "stop.fill")
+                                .frame(minWidth: 110)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.red)
+                        .fixedSize()
+                    } else {
+                        Button {
+                            startTCPing()
+                        } label: {
+                            Label("开始 TCPing ↵", systemImage: "waveform.path.ecg.rectangle")
+                                .frame(minWidth: 110)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .fixedSize()
+                    }
+
+                    Button {
+                        context.onOpenTool?("ping-tool", trimmedHost)
+                    } label: {
+                        Label("Ping 此主机", systemImage: "waveform.path.ecg")
+                    }
+                    .buttonStyle(.bordered)
+                    .fixedSize()
+                    .disabled(trimmedHost.isEmpty || context.onOpenTool == nil)
+                }
+
+                HStack(spacing: 6) {
+                    Text("常用端口:")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    ForEach(Self.tcpPingPresets) { preset in
+                        let isSelected = tcpPingPortInput.trimmingCharacters(in: .whitespacesAndNewlines) == String(preset.port)
+                        Button {
+                            tcpPingPortInput = String(preset.port)
+                            errorMessage = nil
+                        } label: {
+                            Text(preset.label)
+                                .font(.system(.caption2, design: .monospaced).weight(isSelected ? .semibold : .medium))
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3.5)
+                                .background(
+                                    isSelected ? Color.accentColor : Color.primary.opacity(0.06),
+                                    in: Capsule()
+                                )
+                                .foregroundStyle(isSelected ? Color.white : Color.primary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    Spacer(minLength: 0)
+                }
+
+                Divider()
+
+                HStack(spacing: 14) {
+                    HStack(spacing: 6) {
+                        Text("源 IP 绑定")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        let grouped = sourceIPOptions
+                        Picker("源 IP 绑定", selection: $selectedSourceIP) {
+                            Text("自动（系统路由）").tag("")
+                            if !grouped.selected.isEmpty {
+                                ForEach(grouped.selected) { option in
+                                    Text(option.displayLabel).tag(option.ipAddress)
+                                }
+                            }
+                            if !grouped.selected.isEmpty && !grouped.others.isEmpty {
+                                Divider()
+                            }
+                            if !grouped.others.isEmpty {
+                                ForEach(grouped.others) { option in
+                                    Text(option.displayLabel).tag(option.ipAddress)
+                                }
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(minWidth: 210, maxWidth: 280)
+                    }
+
+                    HStack(spacing: 6) {
+                        Text("间隔")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        Picker("间隔", selection: $tcpPingIntervalMs) {
+                            ForEach(Self.tcpPingIntervalOptions, id: \.ms) { option in
+                                Text(option.label).tag(option.ms)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 78)
+                    }
+
+                    HStack(spacing: 6) {
+                        Text("次数")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        Picker("次数", selection: $tcpPingMaxCount) {
+                            ForEach(Self.tcpPingCountOptions, id: \.count) { option in
+                                Text(option.label).tag(option.count)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 82)
+                    }
+
+                    HStack(spacing: 6) {
+                        Text("超时")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        Picker("超时", selection: $timeoutMs) {
+                            ForEach(Self.timeoutOptions, id: \.self) { ms in
+                                Text("\(ms)ms").tag(ms)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 92)
+                    }
+
+                    Spacer(minLength: 0)
+                }
+            }
+        }
+    }
+
+    private var tcpPingStatCards: some View {
+        let rateColor: Color = {
+            guard tcpPingStats.sentCount > 0 else { return .secondary }
+            if tcpPingStats.successRatePercent >= 99 { return .green }
+            if tcpPingStats.successRatePercent >= 50 { return .orange }
+            return .red
+        }()
+
+        return LazyVGrid(
+            columns: [GridItem(.adaptive(minimum: 112), spacing: 10)],
+            spacing: 10
+        ) {
+            tcpPingStatTile(title: "已发", value: "\(tcpPingStats.sentCount)", color: .primary)
+            tcpPingStatTile(title: "开放", value: "\(tcpPingStats.openCount)", color: .green)
+            tcpPingStatTile(title: "拒绝 RST", value: "\(tcpPingStats.refusedCount)", color: tcpPingStats.refusedCount > 0 ? .orange : .secondary)
+            tcpPingStatTile(title: "超时/错误", value: "\(tcpPingStats.failedCount)", color: tcpPingStats.failedCount > 0 ? .red : .secondary)
+            tcpPingStatTile(
+                title: "成功率",
+                value: tcpPingStats.sentCount > 0 ? String(format: "%.1f%%", tcpPingStats.successRatePercent) : "—",
+                color: rateColor
+            )
+            tcpPingStatTile(title: "最小 RTT (ms)", value: formatLatency(tcpPingStats.minLatencyMs), color: .primary)
+            tcpPingStatTile(title: "平均 RTT (ms)", value: formatLatency(tcpPingStats.avgLatencyMs), color: .primary)
+            tcpPingStatTile(title: "最大 RTT (ms)", value: formatLatency(tcpPingStats.maxLatencyMs), color: .primary)
+        }
+    }
+
+    private func tcpPingStatTile(title: String, value: String, color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.system(.title3, design: .monospaced).weight(.semibold))
+                .foregroundStyle(color)
+                .monospacedDigit()
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            Color(nsColor: .controlBackgroundColor).opacity(0.92),
+            in: RoundedRectangle(cornerRadius: 11, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+        )
+    }
+
+    private var tcpPingChartCard: some View {
+        cardContainer(padding: 14) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Text("TCP 握手时延波动")
+                        .font(.headline)
+                    Text("最近 \(tcpPingChartSamples.count) 个样本")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    if let latest = tcpPingChartSamples.last {
+                        statePill(for: latest.state)
+                        if let ms = latest.state.latencyMs {
+                            Text(String(format: "%.2f ms", ms))
+                                .font(.system(.caption, design: .monospaced).weight(.semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    HStack(spacing: 10) {
+                        legendDot(color: .green, label: "开放")
+                        legendDot(color: .orange, label: "RST 拒绝")
+                        legendDot(color: .red, label: "超时/错误")
+                    }
+                }
+
+                if tcpPingChartSamples.isEmpty {
+                    Text("尚无 TCPing 样本，输入目标主机与端口后点击「开始 TCPing」")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, minHeight: 64, alignment: .center)
+                } else {
+                    let windowMax = tcpPingChartSamples.compactMap { $0.state.latencyMs }.max() ?? 1
+                    let scale = max(windowMax, 1.0)
+                    HStack(alignment: .bottom, spacing: 2) {
+                        ForEach(tcpPingChartSamples) { event in
+                            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                .fill(tcpPingBarColor(for: event.state))
+                                .frame(width: 7, height: tcpPingBarHeight(for: event.state, scale: scale))
+                                .help(event.displayText)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 64, alignment: .bottomLeading)
+                }
+            }
+        }
+    }
+
+    private var tcpPingLogCard: some View {
+        cardContainer(padding: 14) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    Text("TCPing 实时日志")
+                        .font(.headline)
+                    if isTCPinging {
+                        ProgressView()
+                            .controlSize(.mini)
+                        Text("\(activeTCPingHost):\(activeTCPingPort)\(activeTCPingSourceIP.isEmpty ? "" : " (源 \(activeTCPingSourceIP))")")
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                    Button {
+                        clearTCPingResults()
+                    } label: {
+                        Label("清空", systemImage: "trash")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(tcpPingEvents.isEmpty)
+
+                    Button {
+                        copyText(formattedTCPingLog, label: "TCPing 日志")
+                    } label: {
+                        Label("复制日志", systemImage: "doc.on.doc")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(tcpPingEvents.isEmpty)
+                }
+
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 2) {
+                            if tcpPingEvents.isEmpty {
+                                Text("等待 TCPing 探测输出…")
+                                    .font(.system(.caption, design: .monospaced))
+                                    .foregroundStyle(.tertiary)
+                            } else {
+                                ForEach(tcpPingEvents) { event in
+                                    Text(event.displayText)
+                                        .font(.system(.caption, design: .monospaced))
+                                        .foregroundStyle(tcpPingLogColor(for: event.state))
+                                        .textSelection(.enabled)
+                                        .id(event.id)
+                                }
+                            }
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(minHeight: 190, maxHeight: 290)
+                    .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10)
+                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                    )
+                    .onChange(of: tcpPingEvents.count) { _ in
+                        if let lastID = tcpPingEvents.last?.id {
+                            proxy.scrollTo(lastID, anchor: .bottom)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func legendDot(color: Color, label: String) -> some View {
+        HStack(spacing: 4) {
+            RoundedRectangle(cornerRadius: 2)
+                .fill(color)
+                .frame(width: 8, height: 12)
+            Text(label)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func tcpPingBarColor(for state: PortProbeState) -> Color {
+        switch state {
+        case .open: return .green
+        case .refused: return .orange
+        case .timeout, .error: return .red
+        }
+    }
+
+    private func tcpPingBarHeight(for state: PortProbeState, scale: Double) -> CGFloat {
+        switch state {
+        case .open(let ms), .refused(let ms):
+            return max(4, CGFloat((ms / scale) * 52))
+        case .timeout, .error:
+            return 56
+        }
+    }
+
+    private func tcpPingLogColor(for state: PortProbeState) -> Color {
+        switch state {
+        case .open: return .green
+        case .refused: return .orange
+        case .timeout, .error: return .red
+        }
+    }
+
+    private func formatLatency(_ value: Double?) -> String {
+        guard let value else { return "—" }
+        return String(format: "%.2f", value)
+    }
+
+    private var formattedTCPingLog: String {
+        let header = "TCPing \(activeTCPingHost):\(activeTCPingPort) | 源 IP: \(activeTCPingSourceIP.isEmpty ? "自动" : activeTCPingSourceIP) | 已发 \(tcpPingStats.sentCount) / 开放 \(tcpPingStats.openCount) / RST \(tcpPingStats.refusedCount) / 失败 \(tcpPingStats.failedCount) | 成功率 \(String(format: "%.1f%%", tcpPingStats.successRatePercent))"
+        return ([header] + tcpPingEvents.map(\.displayText)).joined(separator: "\n")
     }
 
     @ViewBuilder
@@ -724,6 +1219,87 @@ private struct PortTesterView: View {
         isScanning = false
     }
 
+    private func stopTCPing() {
+        tcpPingRunID = nil
+        tcpPingTask?.cancel()
+        tcpPingTask = nil
+        isTCPinging = false
+    }
+
+    private func clearTCPingResults() {
+        tcpPingEvents = []
+        tcpPingChartSamples = []
+        tcpPingStats = TCPingStats()
+    }
+
+    private func launchTCPing(host: String, port: UInt16) {
+        stopScan()
+        hostInput = host
+        tcpPingPortInput = String(port)
+        mode = .tcpPing
+        startTCPing()
+    }
+
+    private func startTCPing() {
+        let host = trimmedHost
+        guard !host.isEmpty else {
+            errorMessage = PortScannerError.emptyHost.errorDescription
+            return
+        }
+
+        let trimmedPort = tcpPingPortInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let port = UInt16(trimmedPort), port >= 1 else {
+            errorMessage = "请输入有效端口号（1-65535）"
+            return
+        }
+
+        stopScan()
+        stopTCPing()
+        clearTCPingResults()
+
+        let runID = UUID()
+        let chosenSourceIP = selectedSourceIP
+        let chosenIntervalMs = tcpPingIntervalMs
+        let chosenTimeoutMs = timeoutMs
+        let chosenMaxCount: Int? = tcpPingMaxCount > 0 ? tcpPingMaxCount : nil
+
+        tcpPingRunID = runID
+        activeTCPingHost = host
+        activeTCPingPort = port
+        activeTCPingSourceIP = chosenSourceIP
+        errorMessage = nil
+        isTCPinging = true
+
+        tcpPingTask = Task {
+            let stream = TCPPortScanner.tcpPing(
+                host: host,
+                port: port,
+                sourceIP: chosenSourceIP.isEmpty ? nil : chosenSourceIP,
+                intervalMs: chosenIntervalMs,
+                timeoutMs: chosenTimeoutMs,
+                maxCount: chosenMaxCount
+            )
+
+            for await event in stream {
+                if Task.isCancelled || tcpPingRunID != runID { break }
+                tcpPingStats.record(event)
+                tcpPingEvents.append(event)
+                if tcpPingEvents.count > Self.maxTCPingLogEvents {
+                    tcpPingEvents.removeFirst(tcpPingEvents.count - Self.maxTCPingLogEvents)
+                }
+                tcpPingChartSamples.append(event)
+                if tcpPingChartSamples.count > Self.maxTCPingChartSamples {
+                    tcpPingChartSamples.removeFirst(tcpPingChartSamples.count - Self.maxTCPingChartSamples)
+                }
+            }
+
+            guard tcpPingRunID == runID else { return }
+            isTCPinging = false
+            tcpPingTask = nil
+            tcpPingRunID = nil
+        }
+    }
+
     private func startScan() {
         let host = trimmedHost
         guard !host.isEmpty else {
@@ -741,6 +1317,7 @@ private struct PortTesterView: View {
         }
 
         stopScan()
+        stopTCPing()
 
         let runID = UUID()
         let chosenSourceIP = selectedSourceIP

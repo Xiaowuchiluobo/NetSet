@@ -212,6 +212,96 @@ final class PortTesterTests: XCTestCase {
         let context = ToolLaunchContext(interfaces: [], routes: [])
         _ = module.makeView(context: context)
     }
+
+    // MARK: - TCPing
+
+    func testTCPingStatsAndEventFormatting() {
+        var stats = TCPingStats()
+        let fixedDate = Date(timeIntervalSince1970: 1_700_000_000.250)
+
+        let open1 = TCPingEvent(sequence: 1, timestamp: fixedDate, host: "127.0.0.1", port: 80, state: .open(latencyMs: 2.0), timeoutMs: 1000)
+        let open2 = TCPingEvent(sequence: 2, timestamp: fixedDate, host: "127.0.0.1", port: 80, state: .open(latencyMs: 6.0), timeoutMs: 1000)
+        let refused = TCPingEvent(sequence: 3, timestamp: fixedDate, host: "127.0.0.1", port: 80, state: .refused(latencyMs: 1.5), timeoutMs: 1000)
+        let timeout = TCPingEvent(sequence: 4, timestamp: fixedDate, host: "127.0.0.1", port: 80, state: .timeout, timeoutMs: 1000)
+        let error = TCPingEvent(sequence: 5, timestamp: fixedDate, host: "127.0.0.1", port: 80, state: .error("bad host"), timeoutMs: 1000)
+
+        for event in [open1, open2, refused, timeout, error] {
+            stats.record(event)
+        }
+
+        XCTAssertEqual(stats.sentCount, 5)
+        XCTAssertEqual(stats.openCount, 2)
+        XCTAssertEqual(stats.refusedCount, 1)
+        XCTAssertEqual(stats.timeoutCount, 1)
+        XCTAssertEqual(stats.errorCount, 1)
+        XCTAssertEqual(stats.failedCount, 2)
+        XCTAssertEqual(stats.successRatePercent, 40.0, accuracy: 0.001)
+        XCTAssertEqual(stats.lossRatePercent, 60.0, accuracy: 0.001)
+        XCTAssertEqual(stats.minLatencyMs ?? -1, 2.0, accuracy: 0.001)
+        XCTAssertEqual(stats.avgLatencyMs ?? -1, 4.0, accuracy: 0.001)
+        XCTAssertEqual(stats.maxLatencyMs ?? -1, 6.0, accuracy: 0.001)
+        XCTAssertNil(stats.lastLatencyMs)
+
+        XCTAssertTrue(open1.displayText.contains("OPEN"))
+        XCTAssertTrue(open1.displayText.contains("#1"))
+        XCTAssertTrue(open1.displayText.contains("127.0.0.1:80"))
+        XCTAssertTrue(refused.displayText.contains("REFUSED"))
+        XCTAssertTrue(timeout.displayText.contains("TIMEOUT"))
+        XCTAssertTrue(error.displayText.contains("ERROR"))
+    }
+
+    func testLoopbackTCPingStreamsBoundedCountAndStops() async throws {
+        let listener = try LoopbackTCPListener()
+        defer { listener.close() }
+
+        var events: [TCPingEvent] = []
+        for await event in TCPPortScanner.tcpPing(
+            host: "127.0.0.1",
+            port: listener.port,
+            sourceIP: nil,
+            intervalMs: 100,
+            timeoutMs: 1000,
+            maxCount: 3
+        ) {
+            events.append(event)
+        }
+
+        XCTAssertEqual(events.map(\.sequence), [1, 2, 3])
+        for event in events {
+            XCTAssertTrue(event.state.isOpen, "Expected .open on loopback listener, got \(event.state)")
+            XCTAssertGreaterThanOrEqual(event.state.latencyMs ?? -1, 0)
+        }
+    }
+
+    func testLoopbackTCPingCancellationTerminatesCleanly() async throws {
+        let listener = try LoopbackTCPListener()
+        defer { listener.close() }
+
+        let clock = ContinuousClock()
+        let start = clock.now
+        let port = listener.port
+        let task = Task { () -> Int in
+            var received = 0
+            for await _ in TCPPortScanner.tcpPing(
+                host: "127.0.0.1",
+                port: port,
+                sourceIP: nil,
+                intervalMs: 100,
+                timeoutMs: 1000,
+                maxCount: nil
+            ) {
+                received += 1
+                if received >= 2 {
+                    break
+                }
+            }
+            return received
+        }
+        let received = await task.value
+        let elapsed = start.duration(to: clock.now)
+        XCTAssertEqual(received, 2)
+        XCTAssertLessThan(elapsed, .seconds(1), "Cancelled continuous TCPing should stop promptly")
+    }
 }
 
 private final class LoopbackTCPListener {

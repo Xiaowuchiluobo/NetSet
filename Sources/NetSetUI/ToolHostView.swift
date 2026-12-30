@@ -17,6 +17,9 @@ struct ToolHostView: View {
             return id
         }
         return interfaces.first(where: { $0.isExternalDebugCandidate && $0.linkStatus == .connected })?.id
+            ?? interfaces.first(where: { $0.isExternalDebugCandidate && $0.isHardwarePresent })?.id
+            ?? interfaces.first(where: { $0.isHardwarePresent && $0.linkStatus == .connected })?.id
+            ?? interfaces.first(where: { $0.isHardwarePresent })?.id
             ?? interfaces.first?.id
     }
 
@@ -39,22 +42,6 @@ struct ToolHostView: View {
                 }
 
                 Spacer()
-
-                HStack(spacing: 6) {
-                    Text("联动目标网卡")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Picker("联动目标网卡", selection: Binding(
-                        get: { effectiveInterfaceID ?? "" },
-                        set: { selectedInterfaceID = $0.isEmpty ? nil : $0 }
-                    )) {
-                        ForEach(interfaces) { nic in
-                            Text("\(nic.displayName) (\(nic.bsdName))").tag(nic.id)
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(width: 210)
-                }
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 12)

@@ -106,22 +106,41 @@ private struct SubnetScanView: View {
     }
 
     private var suggestedSubnetChips: [SubnetChip] {
-        guard let nic = context.selectedInterface else { return [] }
-        let sortedEntries = nic.ipv4.addresses.sorted { lhs, rhs in
-            if lhs.isPrimary != rhs.isPrimary {
-                return lhs.isPrimary && !rhs.isPrimary
+        let prioritizedInterfaces = context.interfaces
+            .filter { !$0.isVirtual && !$0.ipv4.addresses.isEmpty }
+            .sorted { lhs, rhs in
+                func priority(_ nic: NetworkInterface) -> Int {
+                    if nic.isExternalDebugCandidate && nic.linkStatus == .connected { return 0 }
+                    if nic.kind == .wifi && nic.linkStatus == .connected { return 1 }
+                    if nic.linkStatus == .connected { return 2 }
+                    if nic.isHardwarePresent { return 3 }
+                    return 4
+                }
+                let lp = priority(lhs)
+                let rp = priority(rhs)
+                if lp != rp { return lp < rp }
+                return lhs.serviceOrder < rhs.serviceOrder
             }
-            return false
-        }
+
         var seen = Set<String>()
         var chips: [SubnetChip] = []
-        for entry in sortedEntries {
-            guard let cidr = SubnetTargetParser.suggestedCIDR(for: entry),
-                  seen.insert(cidr).inserted else {
-                continue
+        for nic in prioritizedInterfaces {
+            let sortedEntries = nic.ipv4.addresses.sorted { lhs, rhs in
+                if lhs.isPrimary != rhs.isPrimary {
+                    return lhs.isPrimary && !rhs.isPrimary
+                }
+                return false
             }
-            let chipLabel = chips.isEmpty ? "\(nic.bsdName): \(cidr)" : cidr
-            chips.append(SubnetChip(interfaceBSD: nic.bsdName, cidr: cidr, label: chipLabel))
+            var nicChipCount = 0
+            for entry in sortedEntries {
+                guard let cidr = SubnetTargetParser.suggestedCIDR(for: entry),
+                      seen.insert(cidr).inserted else {
+                    continue
+                }
+                let chipLabel = nicChipCount == 0 ? "\(nic.bsdName): \(cidr)" : cidr
+                chips.append(SubnetChip(interfaceBSD: nic.bsdName, cidr: cidr, label: chipLabel))
+                nicChipCount += 1
+            }
         }
         return chips
     }
